@@ -1,0 +1,120 @@
+# Clawd CYD
+
+A desk buddy for Claude Code on a 3.5" ESP32 Cheap Yellow Display. Clawd acts out what
+Claude is doing and **gets fatter as the context window fills up**. When Claude compacts,
+he hits the treadmill and slims down. Works from Windows or Linux over USB, WiFi or Bluetooth.
+
+Inspired by [TamaClaude](https://github.com/thaitop/tamaclaude) (macOS); no code is shared.
+Unofficial, not affiliated with Anthropic.
+
+## Set up
+
+1. **Flash the board** (needs [PlatformIO](https://platformio.org/install/cli)), with it on USB:
+   `pio run -d firmware -t upload`
+2. **Install the host tool.**
+   Windows: `powershell -ExecutionPolicy Bypass -File setup.ps1`
+   Linux: `sh setup.sh`
+3. **Connect Claude Code:** `clawd install`, then start a new Claude session.
+   On Windows run it from this folder as `.\clawd`.
+
+`clawd install` adds hooks to `~/.claude/settings.json` (your original is kept as
+`settings.json.before-clawd`). `clawd uninstall` removes only those hooks.
+
+## Going wireless
+
+Plug the board in by USB once. That pairs it, by giving it a secret key that WiFi and
+Bluetooth connections must prove they know.
+
+- **Bluetooth:** nothing more to do. Unplug it and power it from anything.
+- **WiFi:** run `clawd wifi` while on USB and enter your 2.4 GHz network details.
+
+It picks USB, then WiFi, then Bluetooth, whichever works. Force one with
+`clawd link usb|wifi|ble|auto`. The board takes one Bluetooth computer at a time.
+
+## What he does
+
+| Claude is | Clawd |
+| --- | --- |
+| thinking | thought bubble |
+| editing files | types on a laptop |
+| running commands | watches a terminal |
+| reading or searching files | reads a book |
+| on the web or using a connector | spins a globe |
+| running subagents | hard hat on, directing a crew of mini Clawds, each at his own laptop |
+| waiting for you | waves under a big `!`, LED pulses amber |
+| finished | jumps with confetti, LED green |
+| hit an error | sees stars, LED red |
+| compacting | treadmill, dumbbells and skipping rope, shrinking as he goes |
+| waiting for your next message | relaxes: parasol, shades and a drink by day, campfire by night |
+| idle for 2 minutes | naps under a big clock and the date |
+
+The scenery follows your local time: dawn, day, sunset, then stars and fireflies. Agents still
+running after Claude replies keep him at work until they finish.
+
+When the context jumps he eats what caused it: sandwiches for files read, sushi for the web,
+hot dogs for commands, donuts for edits, and pizza for anything over 10k tokens. Then he grows: skinny, fit (15%), chubby (35%),
+chonky (55%), ABSOLUTE UNIT (75%), ABOUT TO POP (90%). With several sessions open, the
+screen shows one that needs you first, otherwise the most recent.
+
+## Touch
+
+| Do this | To |
+| --- | --- |
+| tap | poke him |
+| swipe left or right | switch between Claude sessions |
+| swipe up or down | see all sessions, each with its own Clawd |
+| hold for a second | open the menu: rotate, sound, hat, night dimming, lights |
+
+A session you pick stays up for 3 minutes, unless another one needs you.
+
+**Permission prompts** appear with Deny and Allow. Allow works once, for that one request, and only
+after you have scrolled to the end. Prompts too long for the screen can only be denied there. The
+normal prompt stays on the computer and either one can answer. Turn it off with `clawd approve off`.
+
+## Extras
+
+- **Sounds** need a small speaker on the board's speaker connector. `clawd sound on|off`,
+  `clawd sound volume 1-3`, `clawd sound quiet 22-8` (the default quiet hours) or `quiet off`.
+- **Levels:** 10 XP for each finished task that used a tool, 15 for a passing test run. Levels unlock
+  hats (2, 3, 4, 6, 8, 10) and scenery (3, 5, 7, 9). `clawd outfit auto|none|beanie|...`.
+- **Holidays** dress him and the scenery: Christmas, New Year, Valentine's, St Patrick's, Halloween.
+- **Weather:** `clawd weather "Your town"`, or `off`. Uses Open-Meteo, which gets the town name once
+  and then coordinates rounded to about 10 km.
+- **Plan limits:** bars for the 5-hour and weekly limits. The numbers come from Claude Code's status
+  line, which `clawd install` adds if you have none. They need a Pro or Max plan and a terminal
+  session. If you have your own status line, pipe its input to `python -m clawd_cyd statusline` too.
+- **Dimming** at night, waking when he needs you: `clawd dim on|off`.
+- **Home Assistant:** `clawd ha setup`, then `clawd ha buttons light.desk switch.fan` (up to four, in
+  the hold menu) and `clawd ha alert light.desk` to flash a light when Claude needs you. `clawd ha off`
+  forgets it. The token is stored only on the computer, in `~/.clawd-cyd/config.json`.
+
+100% is the point where Claude Code auto-compacts, which on 1M-token models is about 400k
+by default. It follows your auto-compact settings. To choose your own number, set `full_at`
+in `~/.clawd-cyd/config.json`, then `clawd stop` and `clawd start`.
+
+## Commands
+
+`clawd status`, `approve`, `sound`, `dim`, `outfit`, `weather`, `ha`, `demo`, `link`, `wifi`, `wifi --off`, `bright 5-255`, `clock 12|24`, `flip`, `poke`, `start`,
+`stop`, `install`, `uninstall`. The log is `~/.clawd-cyd/daemon.log`.
+
+Run `clawd stop` before flashing, because it holds the serial port.
+
+## What is sent
+
+Only to the board: project folder name, file name or Claude's short description of the step,
+token counts, limits and your daily totals. When Claude asks permission, the command or edit itself is
+sent too, encrypted, and your answer comes back signed, so nobody on the network can read the
+command or fake an Allow. The rest is not encrypted. WiFi and Bluetooth connections are
+authenticated, but someone on your network could read those labels. WiFi
+details are only accepted over USB, and are stored unencrypted on the board.
+
+## Board
+
+ESP32-3248S035C: ST7796 480x320 panel, GT911 touch. The resistive version (3248S035R,
+XPT2046) is detected automatically but has not been tested.
+
+## Tests
+
+`cd host && python -m pytest`. `tools/board.py` sends states straight to the board and saves
+screenshots of its frame buffer. The `cyd35-test` firmware also accepts fake touches for testing; never
+leave it on a board, because those touches can press Allow.

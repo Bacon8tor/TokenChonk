@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "clawd-cyd"
+version = "1.1.0"
+description = "Shows Claude Code activity on an ESP32 Cheap Yellow Display"
+requires-python = ">=3.10"
+dependencies = ["pyserial>=3.5", "bleak>=1.0"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+clawd = "clawd_cyd.cli:main"
+
+[tool.setuptools]
+packages = ["clawd_cyd"]

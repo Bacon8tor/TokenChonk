@@ -1,0 +1,431 @@
+"""Background process: takes hook events over local HTTP, drives the board."""
+import asyncio
+import json
+import logging
+import logging.handlers
+import time
+from pathlib import Path
+
+from . import __version__, config, links, outside, prompts, secure, stats
+from .sessions import WORKING, Tracker
+
+log = logging.getLogger("clawd")
+HEARTBEAT = 5
+USB_RECHECK = 20
+ASK_SECS = 280  # just under the hook's own 300 second limit
+WEATHER_SECS = 20 * 60
+BOARD_COMMANDS = ("flip", "poke", "bright", "wifi")
+SETTABLE = {"approve": bool, "sound": bool, "volume": int, "quiet": str, "dim": bool, "outfit": str, "place": dict,
+            "ha_url": str, "ha_token": str, "ha_buttons": list, "ha_alert": str, "clock24": bool}
+
+
+def claude_settings() -> dict:
+    try:
+        return json.loads((Path.home() / ".claude" / "settings.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def local_seconds() -> int:
+    """Wall-clock time as if it were UTC, so the board needs no time zone data."""
+    now = time.time()
+    return int(now + time.localtime(now).tm_gmtoff)
+
+
+class Daemon:
+    def __init__(self, cfg: dict, port=config.PORT):
+        self.cfg, self.port = cfg, port
+        self.stats = stats.Stats()
+        self.tracker = Tracker(settings=claude_settings, full_override=cfg["full_at"], stats=self.stats)
+        self.asks: dict[str, dict] = {}  # waiting permission prompts, oldest first
+        self.shown = ""  # the one on the board now
+        self.sent: dict[str, dict] = {}  # extras the board already has
+        self.limits: list = []
+        self.sky = (0, "")
+        self.jobs: set = set()
+        self.alerted: set = set()
+        self.link: links.Link | None = None
+        self.error = ""
+        self.wake = asyncio.Event()
+        self.stop = asyncio.Event()
+        self.relink = False
+        self.override: dict | None = None  # demo frames
+        self.lock = asyncio.Lock()
+
+    # ---- local HTTP -------------------------------------------------------
+    async def serve(self, reader, writer):
+        status, body = 400, {}
+        try:
+            head = (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)).decode("latin1")
+            first, *rest = head.split("\r\n")
+            method, path, _ = first.split(" ", 2)
+            headers = {k.strip().lower(): v.strip() for k, v in (h.split(":", 1) for h in rest if ":" in h)}
+            length = int(headers.get("content-length") or 0)
+            raw = await asyncio.wait_for(reader.readexactly(length), 5) if 0 < length <= 32 << 20 else b""
+            host = headers.get("host", "").rsplit(":", 1)[0]
+            # Web pages can reach localhost too: turn away anything browser-shaped.
+            if "origin" in headers or host not in ("127.0.0.1", "localhost"):
+                status = 403
+            else:
+                msg = json.loads(raw) if raw else {}
+                if path == "/hook" and isinstance(msg, dict) and msg.get("hook_event_name") == "PermissionRequest":
+                    status, body = 200, await self.permission(msg, reader)
+                else:
+                    status, body = await self.route(method, path, msg)
+        except (ValueError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+            pass
+        except links.LinkError as e:
+            status, body = 503, {"error": str(e)}
+        except OSError:
+            return writer.close()
+        # Claude Code reads the reply to a hook as hook output, so it must stay empty.
+        out = json.dumps(body).encode() if body else b""
+        try:
+            writer.write(f"HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {len(out)}\r\n"
+                         "Connection: close\r\n\r\n".encode() + out)
+            await writer.drain()
+        except OSError:
+            pass
+        writer.close()
+
+    async def permission(self, e: dict, reader) -> dict:
+        """Hold the hook open while the prompt is on the screen. An empty reply leaves the decision
+        to the prompt on the computer, which can be answered the whole time."""
+        self.tracker.handle(e)
+        self.wake.set()
+        tool, sid = str(e.get("tool_name") or ""), str(e.get("session_id") or "")
+        if not self.cfg["approve"] or not (self.link and self.link.rich) or not tool or tool in prompts.NOT_YES_NO:
+            return {}
+        ident, answer = secure.new_id(), asyncio.get_running_loop().create_future()
+        s = self.tracker.sessions.get(sid)
+        inp = e.get("tool_input") or {}
+        self.asks[ident] = {"answer": answer, "session": sid, "call": (tool, inp),
+                            "text": prompts.build(tool, s.project if s else "", inp)}
+        gone = asyncio.create_task(reader.read(1))  # ends when Claude Code stops waiting
+        try:
+            await asyncio.wait({answer, gone}, timeout=ASK_SECS, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            gone.cancel()
+            self.asks.pop(ident, None)
+            self.wake.set()
+        if not answer.done() or answer.cancelled():
+            return {}
+        self.tracker.answered(sid, answer.result())
+        log.info("%s %s from the screen", tool, "allowed" if answer.result() else "denied")
+        return prompts.reply(answer.result())
+
+    def drop_stale_asks(self, e: dict):
+        """The prompt was answered on the computer."""
+        ev, sid = e.get("hook_event_name"), e.get("session_id")
+        for a in list(self.asks.values()):
+            if a["session"] != sid or a["answer"].done():
+                continue
+            same = ev in ("PostToolUse", "PostToolUseFailure") and a["call"] == (e.get("tool_name"), e.get("tool_input"))
+            if same or (ev in ("Stop", "Interrupt", "SessionEnd", "UserPromptSubmit") and not e.get("agent_id")):
+                a["answer"].cancel()
+
+    def on_event(self, body: str):
+        """A tap on the board, already checked by the link."""
+        what, *args = body.split(" ")
+        if what == "boot":
+            self.relink = True
+        elif what == "answer" and len(args) == 2 and args[1] in ("allow", "deny"):
+            a = self.asks.get(args[0])
+            # Only the prompt on screen, and never one that was cut short.
+            if a and args[0] == self.shown and not a["answer"].done() and (args[1] == "deny" or a["text"].split("\n")[2] == "0"):
+                a["answer"].set_result(args[1] == "allow")
+            self.shown = "?"  # make the board clear it even if it was no longer waiting
+        elif what == "view" and args:
+            self.tracker.select("" if args[0] == "auto" else args[0])
+        elif what in ("sound", "dim"):
+            self.change({what: not self.cfg[what]})
+        elif what == "outfit":
+            self.change({"outfit": stats.next_hat(self.cfg["outfit"], stats.level(self.stats.d["xp"])[0])})
+        elif what == "ha" and args and args[0].isdigit() and int(args[0]) < len(self.cfg["ha_buttons"]):
+            self.background(outside.ha_toggle, dict(self.cfg), int(args[0]))
+        self.wake.set()
+
+    def change(self, new: dict):
+        self.cfg.update(new)
+        config.save(self.cfg)
+
+    def background(self, fn, *args):
+        """Slow network work, away from the screen updates."""
+        async def job():
+            try:
+                await asyncio.to_thread(fn, *args)
+            except outside.OutsideError as e:
+                log.warning("%s: %s", fn.__name__, e)
+        t = asyncio.create_task(job())
+        self.jobs.add(t)
+        t.add_done_callback(self.jobs.discard)
+
+    async def watch_weather(self):
+        while not self.stop.is_set():
+            place = self.cfg["place"]
+            if place:
+                try:
+                    self.sky = await asyncio.to_thread(outside.weather, place)
+                except outside.OutsideError as e:
+                    log.warning("weather: %s", e)
+            else:
+                self.sky = (0, "")
+            self.wake.set()
+            for _ in range(WEATHER_SECS):
+                await asyncio.sleep(1)
+                if self.cfg["place"] != place:
+                    break
+
+    def info(self) -> dict:
+        """Slow-changing extras: limits, weather, level, recap and settings."""
+        t = time.localtime()
+        lv, pct = stats.level(self.stats.d["xp"])
+        hol, d, now = stats.holiday(t.tm_mon, t.tm_mday), self.stats.d, time.time()
+        limits = []
+        for used, resets in self.limits:
+            limits += [used if resets > now else 0, max(0, int(resets - now) // 60)]
+        return {"t": "info", "u": limits, "wx": self.sky[0], "tp": self.sky[1], "lv": lv, "xp": pct,
+                "of": stats.hat(self.cfg["outfit"], lv, hol), "hd": hol, "rc": [d["tasks"], int(d["work"] // 60), d["peak"]],
+                "mu": not self.cfg["sound"] or config.quiet(self.cfg["quiet"], t.tm_hour), "vo": self.cfg["volume"],
+                "dm": self.cfg["dim"], "hb": [str(b["name"])[:14] for b in self.cfg["ha_buttons"][:4]]}
+
+    async def send_extras(self):
+        for msg in (self.info(), {"t": "list", "v": self.tracker.listing()}):
+            if self.sent.get(msg["t"]) != msg:
+                await self.link.state(msg)
+                self.sent[msg["t"]] = msg
+        want = next((i for i, a in self.asks.items() if not a["answer"].done()), "")
+        if want == self.shown:
+            return
+        if want:
+            for part in secure.seal(self.cfg["key"], want, self.asks[want]["text"]):
+                await self.link.state(part)
+        else:
+            await self.link.state({"t": "unask"})
+        self.shown = want
+
+    def tick(self, secs: float):
+        moods = self.tracker.moods()
+        fat = max((self.tracker.fatness(s) for s in self.tracker.sessions.values()), default=0)
+        self.stats.tick(secs, any(m in WORKING for m in moods.values()), fat)
+        waiting = {i for i, m in moods.items() if m == "wait"}
+        if waiting - self.alerted and self.cfg["ha_alert"]:
+            self.background(outside.ha_flash, dict(self.cfg))
+        self.alerted = waiting
+
+    def set_limits(self, body: dict):
+        """Plan usage, as Claude Code gives it to a status line."""
+        got = []
+        for w in ("five_hour", "seven_day"):
+            x = (body.get("rate_limits") or {}).get(w) or {}
+            if "used_percentage" not in x or "resets_at" not in x:
+                return
+            got.append((max(0, min(100, round(float(x["used_percentage"])))), int(x["resets_at"])))
+        self.limits = got
+
+    async def route(self, method, path, body):
+        if method == "POST" and path == "/hook":
+            if isinstance(body, dict):
+                self.tracker.handle(body)
+                self.drop_stale_asks(body)
+                self.wake.set()
+            return 200, {}
+        if method == "POST" and path == "/limits":
+            if isinstance(body, dict):
+                self.set_limits(body)
+                self.wake.set()
+            return 200, {}
+        if method == "POST" and path == "/config":
+            if not isinstance(body, dict) or any(type(v) is not SETTABLE.get(k) for k, v in body.items()):
+                return 400, {"error": "unknown setting"}
+            self.change(body)
+            self.wake.set()
+            return 200, {"ok": True}
+        if method == "GET" and path == "/status":
+            return 200, {"version": __version__, "link": self.link.name if self.link else None, "mode": self.cfg["link"],
+                         "error": self.error, "board": self.link.hello if self.link else {}, "state": self.tracker.snapshot(),
+                         "extras": self.info(), "sessions": self.tracker.listing(), "approve": self.cfg["approve"],
+                         "place": self.cfg["place"].get("name", ""), "outfit": self.cfg["outfit"]}
+        if method == "POST" and path == "/board":
+            if body.get("t") not in BOARD_COMMANDS:
+                return 400, {"error": "unknown board command"}
+            if not self.link:
+                raise links.LinkError(self.error or "board not connected")
+            if body.get("t") == "wifi" and self.link.name != "usb":
+                raise links.LinkError("WiFi details are only sent over USB; plug the board in")
+            async with self.lock:
+                await self.link.send(**body)
+                if body.get("t") == "wifi":
+                    await self.link.expect("ok", timeout=5)
+            return 200, {"ok": True}
+        if method == "GET" and path == "/hello":
+            if not self.link:
+                raise links.LinkError(self.error or "board not connected")
+            async with self.lock:
+                await self.link.send(t="hi")
+                self.link.hello = await self.link.expect("hello")
+                self.note_address()
+            return 200, self.link.hello
+        if method == "POST" and path == "/demo":
+            self.override = body or None
+            self.wake.set()
+            return 200, {"ok": True}
+        if method == "POST" and path == "/link":
+            if body.get("link") not in ("auto", *links.OPENERS):
+                return 400, {"error": "unknown link"}
+            self.cfg["link"] = body["link"]
+            config.save(self.cfg)
+            self.relink = True
+            self.wake.set()
+            return 200, {"ok": True}
+        if method == "POST" and path == "/stop":
+            self.stop.set()
+            return 200, {"ok": True}
+        return 404, {"error": "not found"}
+
+    def note_address(self):
+        """Remember where the board lives on WiFi whenever it tells us."""
+        ip = str(self.link.hello.get("wifi", ""))
+        if ip[:1].isdigit() and ip != self.cfg["last_host"]:
+            self.cfg["last_host"] = ip
+            config.save(self.cfg)
+
+    # ---- board ------------------------------------------------------------
+    async def connect(self):
+        order = ["usb", "wifi", "ble"] if self.cfg["link"] == "auto" else [self.cfg["link"]]
+        errors = []
+        for kind in order:
+            before = dict(self.cfg)
+            try:
+                link = await links.OPENERS[kind](self.cfg)
+            except links.LinkError as e:
+                errors.append(f"{kind}: {e}")
+                continue
+            if self.cfg != before:
+                config.save(self.cfg)
+            log.info("connected over %s: %s", kind, link.hello)
+            self.error = ""
+            return link
+        msg = "; ".join(errors)
+        if msg != self.error:
+            log.warning("not connected: %s", msg)
+        self.error = msg
+        return None
+
+    async def try_usb_upgrade(self):
+        """In auto mode, move back to the cable when it is plugged in."""
+        if self.cfg["link"] != "auto" or self.link.name == "usb":
+            return
+        if not await asyncio.to_thread(links.usb_candidates, self.cfg):
+            return
+        try:
+            usb = await links.open_usb(self.cfg)
+        except links.LinkError:
+            return
+        old, self.link = self.link, usb
+        await old.close()
+        log.info("switched to usb")
+
+    async def drive(self):
+        loop = asyncio.get_running_loop()
+        backoff, last, last_sent, usb_check, ticked = 2, None, 0.0, loop.time(), loop.time()
+        while not self.stop.is_set():
+            now = loop.time()
+            self.tick(min(now - ticked, 5))
+            if now // 30 != ticked // 30:
+                self.save_stats()
+            ticked = now
+            if self.relink and self.link:
+                await self.link.close()
+                self.link = None
+            self.relink = False
+            if not self.link:
+                self.link = await self.connect()
+                last = None
+                if not self.link:
+                    await self.pause(backoff)
+                    backoff = min(backoff * 2, 30)
+                    continue
+                backoff = 2
+                self.note_address()
+            await asyncio.to_thread(self.tracker.refresh_usage)
+            snap = {**(self.override or self.tracker.snapshot()), "h": self.cfg["clock24"]}
+            try:
+                if self.link.rich and self.link.taps is None:
+                    async with self.lock:
+                        self.link.on_event = self.on_event
+                        await self.link.arm(self.cfg["key"])
+                    self.sent, self.shown = {}, "?"
+                if snap != last or loop.time() - last_sent > HEARTBEAT:
+                    async with self.lock:
+                        await self.link.state({**snap, "w": local_seconds()})
+                    last, last_sent = snap, loop.time()
+                if self.link.rich:
+                    async with self.lock:
+                        await self.send_extras()
+                if loop.time() - usb_check > USB_RECHECK:
+                    usb_check = loop.time()
+                    before = self.link
+                    await self.try_usb_upgrade()
+                    if self.link is not before:
+                        last = None
+            except links.LinkError as e:
+                log.warning("lost %s: %s", self.link.name, e)
+                await self.link.close()
+                self.link = None
+                continue
+            await self.pause(1)
+        if self.link:
+            await self.link.close()
+
+    def save_stats(self):
+        try:
+            self.stats.save()
+        except OSError as e:
+            log.warning("stats: %s", e)
+
+    async def pause(self, secs):
+        """Sleep, but wake early for a hook event, a command or shutdown."""
+        try:
+            await asyncio.wait_for(self.wake.wait(), secs)
+        except asyncio.TimeoutError:
+            pass
+        self.wake.clear()
+
+    async def run(self):
+        try:
+            server = await asyncio.start_server(self.serve, "127.0.0.1", self.port, limit=1 << 16)
+        except OSError:
+            log.info("already running on port %s", self.port)
+            return
+        log.info("listening on 127.0.0.1:%s, link=%s", self.port, self.cfg["link"])
+        task = asyncio.create_task(self.drive())
+        stopper = asyncio.create_task(self.stop.wait())
+        weather = asyncio.create_task(self.watch_weather())
+        await asyncio.wait({task, stopper}, return_when=asyncio.FIRST_COMPLETED)
+        self.stop.set()
+        self.wake.set()
+        server.close()
+        weather.cancel()
+        for a in self.asks.values():
+            a["answer"].cancel()
+        await asyncio.wait({task}, timeout=20)
+        self.save_stats()
+        if task.done() and task.exception():
+            raise task.exception()
+
+
+def run(foreground=False):
+    config.HOME.mkdir(parents=True, exist_ok=True)
+    handler = logging.StreamHandler() if foreground else logging.handlers.RotatingFileHandler(
+        config.LOG, maxBytes=512_000, backupCount=1, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    try:
+        asyncio.run(Daemon(config.load()).run())
+    except KeyboardInterrupt:
+        pass
+    except Exception:
+        log.exception("daemon crashed")
+        raise

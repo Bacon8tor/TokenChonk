@@ -1,0 +1,62 @@
+"""Paths and the small JSON config shared by the CLI and the daemon."""
+import json
+import os
+import secrets
+from pathlib import Path
+
+HOME = Path(os.environ.get("CLAWD_HOME", Path.home() / ".clawd-cyd"))
+CONFIG = HOME / "config.json"
+LOG = HOME / "daemon.log"
+PORT = 47800
+
+DEFAULTS = {
+    "link": "auto",  # auto | usb | wifi | ble
+    "port": "",  # serial port override, e.g. COM5 or /dev/ttyUSB0
+    "last_port": "",
+    "host": "",  # WiFi address override
+    "last_host": "",
+    "device_id": "",
+    "key": "",
+    "clock24": False,
+    "full_at": 0,  # tokens that count as 100% fat; 0 = the auto-compact window
+    "approve": True,  # Allow and Deny buttons on the screen
+    "sound": True,
+    "volume": 2,  # 1-3
+    "quiet": "22-8",  # no sounds between these hours; "" = never quiet
+    "dim": True,
+    "outfit": "auto",
+    "place": {},  # weather; empty = off
+    "ha_url": "",
+    "ha_token": "",
+    "ha_buttons": [],
+    "ha_alert": "",  # light that flashes when Claude needs you
+}
+
+
+def quiet(span: str, hour: int) -> bool:
+    try:
+        a, b = (int(x) for x in span.split("-"))
+    except ValueError:
+        return False
+    return a <= hour < b if a <= b else hour >= a or hour < b
+
+
+def load() -> dict:
+    cfg = dict(DEFAULTS)
+    try:
+        cfg.update(json.loads(CONFIG.read_text("utf-8")))
+    except (OSError, ValueError):
+        pass
+    if not cfg["key"]:
+        cfg["key"] = secrets.token_hex(16)
+        save(cfg)
+    return cfg
+
+
+def save(cfg: dict) -> None:
+    HOME.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG.with_suffix(f".{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+    os.replace(tmp, CONFIG)

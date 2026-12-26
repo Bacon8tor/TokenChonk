@@ -1,0 +1,11 @@
+.venv/
+.pio/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+backup/
+build/
+clawd.cmd
+
+# may hold WiFi details
+*.bin
