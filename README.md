@@ -9,6 +9,17 @@ of a desk pet that mirrors Claude Code. This is separate code and artwork.
 
 Unofficial hobby project, not affiliated with or endorsed by Anthropic. Claude and Clawd are theirs.
 
+## Screenshots
+
+Captured from the board, showing demo data. He gets fatter from one to the next, until he works it off.
+
+| | | |
+| :---: | :---: | :---: |
+| ![Clawd relaxing under a parasol by day, skinny at 5% context](docs/images/idle-day.png)<br>Your turn | ![Clawd with a thought bubble](docs/images/thinking.png)<br>Thinking | ![Clawd reading a book](docs/images/reading.png)<br>Reading |
+| ![Clawd typing on a laptop, chubby](docs/images/editing.png)<br>Editing | ![Clawd watching a terminal](docs/images/running.png)<br>Running commands | ![Clawd spinning a globe, chonky](docs/images/browsing.png)<br>Browsing |
+| ![Clawd in a hard hat directing four mini Clawds](docs/images/agents.png)<br>Running subagents | ![Clawd waving under a big exclamation mark at sunset](docs/images/needs-you.png)<br>Needs you | ![Clawd celebrating with confetti, about to pop](docs/images/done.png)<br>Done |
+| ![Clawd on a treadmill at 98% context](docs/images/compacting.png)<br>Compacting | ![Clawd at a campfire at night, slim again](docs/images/idle-night.png)<br>Your turn, at night | ![Clawd asleep under a big clock](docs/images/napping.png)<br>Napping |
+
 ## Set up on Windows
 
 You need a 3.5" touchscreen board, model ESP32-3248S035C, and a USB cable that carries data.
