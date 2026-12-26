@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from clawd_cyd import cli, config, context, daemon, links, outside, prompts, secure, stats
+from clawd_cyd import cli, config, context, daemon, links, outside, prompts, secure, sessions, stats
 from clawd_cyd.sessions import Tracker
 
 
@@ -458,3 +458,20 @@ def test_project_name_stays(clock, tmp_path):
     f = write(tmp_path / "t.jsonl", {"type": "x"}, {"type": "user", "cwd": "/home/me/site"})
     t.handle(ev("UserPromptSubmit", sid="b", cwd="/home/me/site/src", transcript_path=str(f)))
     assert t.listing()[1][1] == "site"
+
+
+def test_reply_that_ends_with_a_question(clock):
+    t = sessions.Tracker(clock=clock)
+    t.handle(ev("Stop", last_assistant_message="It is committed.\n\n**Should I push it?**\n"))
+    t.handle(ev("UserPromptSubmit", sid="b"))
+    assert (t.snapshot()["s"], t.snapshot()["l"]) == ("wait", "Asked you something")
+    t.handle(ev("PostToolUse", agent_id="x", tool_name="Read"))  # a background agent does not answer it
+    assert t.moods()["a"] == "wait"
+    clock.t += sessions.ASKED_SECS + 1
+    assert t.moods()["a"] == "sleep"
+    t.handle(ev("Stop", last_assistant_message="Push it?"))
+    t.handle(ev("UserPromptSubmit"))
+    assert t.moods()["a"] == "think"
+    for text in ("Why? Because it was full.", "", None):
+        t.handle(ev("Stop", last_assistant_message=text))
+        assert t.moods()["a"] == "done"

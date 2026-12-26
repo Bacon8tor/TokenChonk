@@ -63,7 +63,7 @@ running after Claude replies keep him at work until they finish.
 When the context jumps he eats what caused it: sandwiches for files read, sushi for the web,
 hot dogs for commands, donuts for edits, and pizza for anything over 10k tokens. Then he grows: skinny, fit (15%), chubby (35%),
 chonky (55%), ABSOLUTE UNIT (75%), ABOUT TO POP (90%). With several sessions open, the
-screen shows one that needs you first, otherwise the most recent.
+screen shows one that needs you first (a permission prompt, or a reply that ends with a question), otherwise the most recent.
 
 ## Touch
 

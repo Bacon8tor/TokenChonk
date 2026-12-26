@@ -9,6 +9,7 @@ from . import context
 DONE_SECS = 12
 ERROR_SECS = 6
 SLEEP_SECS = 2 * 60  # then the clock screen
+ASKED_SECS = 10 * 60  # an unanswered question stops hiding other sessions after this long
 AGENT_LOST_SECS = 15 * 60
 FORGET_SECS = 6 * 3600
 TOOL_MIN_SECS = 2  # keep quick tools on screen long enough to see
@@ -39,6 +40,12 @@ def ascii_text(s, n: int) -> str:
 def basename(p) -> str:
     p = str(p or "").rstrip("/\\")
     return (PureWindowsPath(p) if "\\" in p else PurePosixPath(p)).name
+
+
+def asks(reply) -> bool:
+    """Whether a finished reply ends with a question to the user."""
+    lines = str(reply or "").rstrip().splitlines()
+    return bool(lines) and lines[-1].rstrip(" *_`\"')").endswith(("?", "\uff1f"))
 
 
 def describe(tool: str, inp: dict) -> tuple[str, str, str]:
@@ -134,7 +141,7 @@ class Tracker:
         elif sub:
             # A subagent's own tools do not change what the main agent shows,
             # except to clear a permission prompt it had raised.
-            if s.mood == "wait" and ev in ("PostToolUse", "PostToolUseFailure"):
+            if s.mood == "wait" and s.busy and ev in ("PostToolUse", "PostToolUseFailure"):
                 self._set(s, "agent", "Delegating")
         elif ev == "SessionStart":
             if e.get("source") == "clear":
@@ -159,7 +166,10 @@ class Tracker:
                       busy=e.get("trigger") == "auto")
         elif ev == "Stop":
             self._keep_background(s, e.get("background_tasks"))
-            self._set(s, "done", "Done", busy=False)
+            if asks(e.get("last_assistant_message")):
+                self._set(s, "wait", "Asked you something", "answer in Claude", busy=False)
+            else:
+                self._set(s, "done", "Done", busy=False)
             if s.worked and self.stats:
                 self.stats.task()
             s.worked = False
@@ -202,6 +212,8 @@ class Tracker:
             return "error", "Oops" if s.busy else s.label, s.detail or "a tool failed"
         if s.mood == "think" and s.tool and s.tool[0] != "wait" and now - s.tool_at < TOOL_MIN_SECS:
             return s.tool
+        if s.mood == "wait" and not s.busy and idle > ASKED_SECS:
+            return "sleep", "Napping", ""
         if s.busy and idle > STUCK_SECS and not s.agents:
             return "sleep", "Napping", ""
         if s.agents and s.mood in ("done", "idle", "agent"):
