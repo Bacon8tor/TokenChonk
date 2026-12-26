@@ -201,7 +201,9 @@ def cmd_status(a):
     if s["error"]:
         print(f"Problem: {s['error']}")
     if b:
-        print(f"Board:   Clawd-{b.get('id')}, firmware {b.get('fw')}, WiFi {b.get('wifi')}")
+        print(f"Board:   Clawd-{b.get('id')}, {b.get('board') or 'older firmware'}, firmware {b.get('fw')}, WiFi {b.get('wifi')}")
+        if b.get("ready") is False:
+            print("Touch:   off until you tap the crosses: clawd calibrate")
     print(f"Showing: {st['p']}: {st['l']} {st['d']}".rstrip())
     x = s["extras"]
     print(f"Level:   {x['lv']} ({x['xp']}% to next), hat: {s['outfit']}")
@@ -335,6 +337,22 @@ def cmd_ha(a):
         setting(ha_alert=a.args[0])
 
 
+def cmd_board(a):
+    need_daemon()
+    if not a.name:
+        b = call("/hello")
+        print(f"This is a {b.get('board', '?')}" + {True: ", found by itself", False: ", as you chose"}.get(b.get("auto"), ""))
+        return print("\n".join(["Choose with: clawd board NAME", *(f"  {k:12} {v}" for k, v in {"auto": "find out by itself", **config.BOARDS}.items())]))
+    call("/board", {"t": "board", "v": "" if a.name == "auto" else a.name, "c": a.invert + 2 * a.swap_colors + 4 * a.mirror})
+    print("Saved. The board is restarting.")
+
+
+def cmd_calibrate(a):
+    need_daemon()
+    call("/board", {"t": "cal"})
+    print("Tap the crosses on the screen, one after the other.")
+
+
 def cmd_simple(msg):
     def f(a):
         need_daemon()
@@ -455,6 +473,12 @@ def main(argv=None):
     q = add("ha", cmd_ha, "Home Assistant: setup, buttons, alert, off")
     q.add_argument("what", choices=["setup", "buttons", "alert", "off"])
     q.add_argument("args", nargs="*")
+    q = add("board", cmd_board, "show or choose the board type (needs USB)")
+    q.add_argument("name", nargs="?", choices=["auto", *config.BOARDS])
+    q.add_argument("--invert", action="store_true", help="if the colors look like a negative")
+    q.add_argument("--swap-colors", action="store_true", help="if red and blue are swapped")
+    q.add_argument("--mirror", action="store_true", help="if the picture is mirrored")
+    add("calibrate", cmd_calibrate, "set up touch by tapping crosses on the screen")
     add("flip", cmd_simple({"t": "flip"}), "rotate the screen 180 degrees")
     add("poke", cmd_simple({"t": "poke"}), "poke him")
     add("bright", cmd_simple({"t": "bright"}), "set brightness, 5-255").add_argument("value", type=int)

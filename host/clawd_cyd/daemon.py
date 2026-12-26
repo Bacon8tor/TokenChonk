@@ -18,7 +18,7 @@ HEARTBEAT = 5
 USB_RECHECK = 20
 ASK_SECS = 280  # just under the hook's own 300 second limit
 WEATHER_SECS = 20 * 60
-BOARD_COMMANDS = ("flip", "poke", "bright", "wifi")
+BOARD_COMMANDS = ("flip", "poke", "bright", "wifi", "cal", "board")
 SETTABLE = {"approve": bool, "sound": bool, "volume": int, "quiet": str, "dim": bool, "outfit": str, "place": dict,
             "ha_url": str, "ha_token": str, "ha_buttons": list, "ha_alert": str, "clock24": bool}
 
@@ -192,7 +192,7 @@ class Daemon:
             self.driver = (now, self.driver[1])
             self.driver = (now, await asyncio.to_thread(flash.missing_driver))
         return {"ports": ports, "port": getattr(self.link, "port", ""), "driver": "" if ports else self.driver[1], "usb_error": self.usb_error,
-                "fw": await asyncio.to_thread(flash.version), "flash": self.flash,
+                "fw": await asyncio.to_thread(flash.version), "flash": self.flash, "boards": config.BOARDS,
                 "claude": bool(shutil.which("claude")) or (Path.home() / ".claude").exists()}
 
     def start_flash(self, body):
@@ -423,6 +423,8 @@ class Daemon:
                 raise links.LinkError(self.error or "board not connected")
             if body.get("t") == "wifi" and self.link.name != "usb":
                 raise links.LinkError("WiFi details are only sent over USB; plug the board in")
+            if body.get("t") == "board":
+                return await self.choose_board(body)
             async with self.lock:
                 await self.link.send(**body)
                 if body.get("t") == "bright":
@@ -454,6 +456,21 @@ class Daemon:
             self.stop.set()
             return 200, {"ok": True}
         return 404, {"error": "not found"}
+
+    async def choose_board(self, body):
+        """Overrides what the board found out about itself. It restarts, so the link is opened again."""
+        name, fix = body.get("v") or "", body.get("c") or 0
+        if name and name not in config.BOARDS or type(fix) is not int or not 0 <= fix <= 7:
+            return 400, {"error": "unknown board"}
+        if self.link.name != "usb":
+            raise links.LinkError("the board type can only be changed over USB; plug the board in")
+        async with self.lock:
+            await self.link.send(t="board", v=name, c=fix)
+            if (await self.link.expect("ok", "denied", timeout=5))["t"] != "ok":
+                raise links.LinkError("the firmware on the board does not know that type; update it")
+        self.relink = True
+        self.wake.set()
+        return 200, {"ok": True}
 
     def note_address(self):
         """Remember where the board lives on WiFi whenever it tells us."""

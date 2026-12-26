@@ -4,27 +4,29 @@
 #include <Wire.h>
 #include <mbedtls/base64.h>
 #include "creature.h"
-#include "display.h"
+#include "layout.h"
 #include "links.h"
 #include "scenery.h"
 #include "screens.h"
 #include "secure.h"
 #include "sound.h"
 #include "state.h"
+#include "touch.h"
 
-#define FW_VERSION "1.2.0"
-static const int HEADER_H = 28, STAGE_Y = 28, STAGE_H = 220, FOOTER_Y = 248, FOOTER_H = 72;
+#define FW_VERSION "1.3.0"
 static const int LED_R = 4, LED_G = 16, LED_B = 17;  // active low
 static const uint32_t LINK_TIMEOUT = 15000;
 
 static CydDisplay lcd;
 static lgfx::LGFX_Sprite stage(&lcd), hud(&lcd);
 static Creature clawd;
-static Preferences ui;
+static Preferences saved;
 static AgentState state;
 static Via via = VIA_NONE;
 static uint32_t lastState = 0;
-static bool hudDirty = true, capTouch = false;
+static bool hudDirty = true, autoBoard = true;
+static Found hw;
+static uint8_t fixes = 0;
 static uint8_t flip = 0;
 static int64_t clockBase = 0;  // local time minus uptime, seconds; 0 = never told
 static bool clock24 = false;
@@ -59,20 +61,6 @@ static void updateBright(uint32_t now) {
   cur += constrain(want - cur, -0.02f, 0.12f);
   int b = max(3, (int)lroundf(baseBright * cur));
   if (b != shown) lcd.setBrightness(shown = b);
-}
-
-static bool probeGT911() {
-  pinMode(25, OUTPUT);
-  digitalWrite(25, LOW); delay(10);
-  digitalWrite(25, HIGH); delay(60);
-  Wire.begin(33, 32, 400000);
-  bool found = false;
-  for (uint8_t a : {0x5D, 0x14}) {
-    Wire.beginTransmission(a);
-    if (Wire.endTransmission() == 0) found = true;
-  }
-  Wire.end();
-  return found;
 }
 
 static void led(uint8_t r, uint8_t g, uint8_t b) {
@@ -117,9 +105,10 @@ static void paintHeader() {
   hud.setTextDatum(lgfx::middle_left);
   hud.fillScreen(PANEL);
   hud.setFont(&fonts::FreeSansBold9pt7b);
-  String right = VIA_NAMES[via];
-  if (clockText[0]) right = String(clockText) + "    " + right;
-  if (extras.temp[0]) right = String(extras.temp) + "    " + right;
+  const int mid = ui::HEAD / 2;
+  String right = ui::small ? "" : VIA_NAMES[via];  // the dot has to do on a narrow screen
+  if (clockText[0]) right = ui::small ? String(clockText) : String(clockText) + "    " + right;
+  if (extras.temp[0] && !(ui::small && screens::peerCount > 1)) right = String(extras.temp) + "    " + right;
   if (screens::peerCount > 1) {
     int at = 0;
     for (int i = 0; i < screens::peerCount; i++)
@@ -127,41 +116,44 @@ static void paintHeader() {
     right = "< " + String(at + 1) + " of " + String(screens::peerCount) + " >    " + right;
   }
   int rw = hud.textWidth(right);
-  hud.fillCircle(16, HEADER_H / 2, 4, via == VIA_NONE ? GREY_D : GREEN);
+  hud.fillCircle(16, mid, 4, via == VIA_NONE ? GREY_D : GREEN);
   hud.setTextColor(CREAM);
-  hud.drawString(fit(state.project, 480 - rw - 60), 28, HEADER_H / 2);
+  hud.drawString(fit(state.project, ui::W - rw - (ui::small ? 50 : 60)), 28, mid);
   hud.setTextColor(GREY);
-  hud.drawString(right, 480 - rw - 12, HEADER_H / 2);
+  hud.drawString(right, ui::W - rw - 12, mid);
 }
 
 // Asleep: today's recap and how much of the plan is left.
 static void paintRecap() {
+  const int y0 = ui::small ? 12 : 15, bx = ui::small ? 82 : 84, bw = ui::small ? 80 : 150;
+  String lv = "Level " + String(extras.level);
   hud.fillScreen(PANEL);
   hud.setTextDatum(lgfx::middle_left);
   hud.setFont(&fonts::FreeSansBold9pt7b);
   hud.setTextColor(CLAY_L);
-  hud.drawString("Today", 12, 15);
+  hud.drawString("Today", 12, y0);
   hud.setFont(&fonts::FreeSans9pt7b);
-  hud.setTextColor(CREAM);
-  hud.drawString(fit(String(extras.tasks) + (extras.tasks == 1 ? " task,  " : " tasks,  ") + span(extras.minutes) + " of work,  peak " +
-                     extras.peak + "%", 300), 72, 15);
-  String lv = "Level " + String(extras.level);
+  int lw = hud.textWidth(lv);
   hud.setTextColor(YELLOW);
-  hud.drawString(lv, 468 - hud.textWidth(lv), 15);
+  hud.drawString(lv, ui::W - 12 - lw, y0);
+  hud.setTextColor(CREAM);
+  String day = String(extras.tasks) + (extras.tasks == 1 ? " task,  " : " tasks,  ") + span(extras.minutes);
+  if (!ui::small) day += " of work,  peak " + String(extras.peak) + "%";
+  hud.drawString(fit(day, ui::small ? ui::W - 90 - lw : 300), 72, y0);
   for (int i = 0; i < 2; i++) {
-    int y = 38 + i * 21, pct = i ? extras.used7 : extras.used5;
+    int y = (ui::small ? 33 : 38) + i * (ui::small ? 20 : 21), pct = i ? extras.used7 : extras.used5;
     if (!extras.limits) {  // no plan data: show the context instead
       if (i) break;
       pct = state.full ? min<int>(100, 100ull * state.used / state.full) : 0;
     }
     hud.setTextColor(GREY);
     hud.drawString(!extras.limits ? "Context" : i ? "Week" : "5 hours", 12, y);
-    hud.fillRoundRect(84, y - 5, 150, 10, 4, GREY_D);
-    if (pct) hud.fillRoundRect(84, y - 5, max(8, pct * 3 / 2), 10, 4, heat(pct));
+    hud.fillRoundRect(bx, y - 5, bw, 10, 4, GREY_D);
+    if (pct) hud.fillRoundRect(bx, y - 5, max(8, pct * bw / 100), 10, 4, heat(pct));
     hud.setTextColor(CREAM);
     String s = String(pct) + "%";
-    if (extras.limits) s += "   resets in " + span(i ? extras.left7 : extras.left5);
-    hud.drawString(s, 248, y);
+    if (extras.limits) s += (ui::small ? ", " : "   resets in ") + span(i ? extras.left7 : extras.left5) + (ui::small ? " left" : "");
+    hud.drawString(s, bx + bw + (ui::small ? 8 : 14), y);
   }
 }
 
@@ -171,83 +163,85 @@ static void paintFooter() {
   hud.setTextDatum(lgfx::middle_left);
   hud.fillScreen(PANEL);
   float f = state.full ? min(1.0f, (float)state.used / state.full) : 0;
-  hud.setFont(&fonts::FreeSansBold12pt7b);
+  const int y1 = ui::small ? 13 : 18, barY = ui::small ? 25 : 34, barH = ui::small ? 10 : 12, y3 = ui::small ? 50 : 59, bw = ui::W - 24;
+  hud.setFont(ui::small ? &fonts::FreeSansBold9pt7b : &fonts::FreeSansBold12pt7b);
   hud.setTextColor(state.mood == Mood::Wait ? YELLOW : state.mood == Mood::Error ? RED : CLAY_L);
-  String label = fit(state.label, 300);
-  hud.drawString(label, 12, 18);
+  String label = fit(state.label, ui::S(300));
+  hud.drawString(label, 12, y1);
   int lw = hud.textWidth(label);
   hud.setFont(&fonts::FreeSans9pt7b);
   hud.setTextColor(GREY);
-  hud.drawString(fit(state.detail, 480 - lw - 36), 24 + lw, 19);
+  hud.drawString(fit(state.detail, ui::W - lw - 36), 24 + lw, ui::small ? y1 : 19);
 
   uint8_t c = f < 0.55f ? GREEN : f < 0.8f ? YELLOW : RED;
-  hud.fillRoundRect(12, 34, 456, 12, 4, GREY_D);
-  int w = lroundf(456 * f);
-  if (w > 0) hud.fillRoundRect(12, 34, max(w, 8), 12, 4, c);
+  hud.fillRoundRect(12, barY, bw, barH, 4, GREY_D);
+  int w = lroundf(bw * f);
+  if (w > 0) hud.fillRoundRect(12, barY, max(w, 8), barH, 4, c);
   hud.setTextColor(CREAM);
   String ctx = (extras.limits ? "" : "Context ") + kilo(state.used) + " / " + kilo(state.full);
-  if (extras.limits && f >= 0.75f) ctx = kilo(state.used);  // make room for the longer words
-  hud.drawString(ctx, 12, 59);
+  if (extras.limits && (ui::small || f >= 0.75f)) ctx = kilo(state.used);  // make room for the longer words
+  hud.drawString(ctx, 12, y3);
   int cw = hud.textWidth(ctx);
   hud.setFont(&fonts::FreeSansBold9pt7b);
   hud.setTextColor(c);
-  String tag = String(physique(f)) + "   " + String((int)lroundf(f * 100)) + "%";
+  String tag = String((int)lroundf(f * 100)) + "%";
+  if (!ui::small || !extras.limits) tag = String(physique(f)) + "   " + tag;
   if (!extras.limits) {
-    hud.drawString(tag, 468 - hud.textWidth(tag), 59);
+    hud.drawString(tag, ui::W - 12 - hud.textWidth(tag), y3);
     return;
   }
-  hud.drawString(fit(tag, 268 - cw), 26 + cw, 59);
+  hud.drawString(ui::small ? tag : fit(tag, 268 - cw), 26 + cw, y3);
   hud.setFont(&fonts::FreeSans9pt7b);
   for (int i = 0; i < 2; i++) {
-    int x = i ? 392 : 304, pct = i ? extras.used7 : extras.used5;
+    int x = ui::W - (i ? 88 : 176), pct = i ? extras.used7 : extras.used5;
     hud.setTextColor(GREY);
-    hud.drawString(i ? "wk" : "5h", x, 59);
-    hud.fillRoundRect(x + 25, 54, 50, 10, 4, GREY_D);
-    if (pct) hud.fillRoundRect(x + 25, 54, max(8, pct / 2), 10, 4, heat(pct));
+    hud.drawString(i ? "wk" : "5h", x, y3);
+    hud.fillRoundRect(x + 25, y3 - 5, 50, 10, 4, GREY_D);
+    if (pct) hud.fillRoundRect(x + 25, y3 - 5, max(8, pct / 2), 10, 4, heat(pct));
   }
 }
 
 static void drawHud() {
   hudDirty = false;
   paintHeader();
-  lcd.setClipRect(0, 0, 480, HEADER_H);
+  lcd.setClipRect(0, 0, ui::W, ui::HEAD);
   hud.pushSprite(0, 0);
   lcd.clearClipRect();
   paintFooter();
-  hud.pushSprite(0, FOOTER_Y);
+  hud.pushSprite(0, ui::FOOT);
 }
 
 // Push only the 10-row bands that changed; a full push would halve the frame rate.
 static void pushStage(bool force) {
-  static uint32_t seen[STAGE_H / 10];
+  static uint32_t seen[22];
   const uint32_t* px = (const uint32_t*)stage.getBuffer();
-  const int words = 480 / 2 * 10 / 4;
-  for (int b = 0; b < STAGE_H / 10; b++) {
+  const int words = ui::W / 2 * 10 / 4, bands = ui::STAGE / 10;
+  for (int b = 0; b < bands; b++) {
     uint32_t h = 2166136261u;
     for (int i = 0; i < words; i++) h = (h ^ px[b * words + i]) * 16777619u;
-    h ^= scenery::bandKey(b, STAGE_H / 10);
+    h ^= scenery::bandKey(b, bands);
     if (!force && h == seen[b]) continue;
     seen[b] = h;
-    scenery::bandPalette(stage, b, STAGE_H / 10);
-    lcd.setClipRect(0, STAGE_Y + b * 10, 480, 10);
-    stage.pushSprite(0, STAGE_Y);
+    scenery::bandPalette(stage, b, bands);
+    lcd.setClipRect(0, ui::HEAD + b * 10, ui::W, 10);
+    stage.pushSprite(0, ui::HEAD);
   }
   lcd.clearClipRect();
 }
 
-// Dump the frame buffers as rows of base64(run:u16le, rgb565:u16le). The 3.5" CYD
-// does not wire up the panel's read line, so this is what was sent, not a readback.
+// Dump the frame buffers as rows of base64(run:u16le, rgb565:u16le). Not every board
+// wires up the panel's read line, so this is what was sent, not a readback.
 static void sendRows(lgfx::LGFX_Sprite& src, int rows) {
   static lgfx::rgb565_t row[480];
   static uint16_t runs[960];
   static unsigned char b64[2600];
   for (int y = 0; y < rows; y++) {
-    if (&src == &stage) scenery::bandPalette(stage, y / 10, STAGE_H / 10);
-    src.readRect(0, y, 480, 1, row);
+    if (&src == &stage) scenery::bandPalette(stage, y / 10, ui::STAGE / 10);
+    src.readRect(0, y, ui::W, 1, row);
     int n = 0;
-    for (int x = 0; x < 480;) {
+    for (int x = 0; x < ui::W;) {
       int s = x;
-      while (x < 480 && row[x].raw == row[s].raw) x++;
+      while (x < ui::W && row[x].raw == row[s].raw) x++;
       runs[n++] = x - s;
       runs[n++] = row[s].raw;
     }
@@ -259,21 +253,21 @@ static void sendRows(lgfx::LGFX_Sprite& src, int rows) {
 }
 
 static void sendShot() {
-  Serial.println("#SHOT 480 320");
+  Serial.printf("#SHOT %d %d\n", ui::W, ui::H);
   paintHeader();
-  sendRows(hud, HEADER_H);
-  sendRows(stage, STAGE_H);
+  sendRows(hud, ui::HEAD);
+  sendRows(stage, ui::STAGE);
   paintFooter();
-  sendRows(hud, FOOTER_H);
+  sendRows(hud, ui::FOOT_H);
   Serial.println("#END");
 }
 
 static void setFlip(uint8_t f) {
   flip = f & 1;
-  ui.putUChar("flip", flip);
+  saved.putUChar("flip", flip);
   lcd.setRotation(flip ? 3 : 1);
   hudDirty = true;
-  pushStage(true);
+  if (!touch::calibrating()) pushStage(true);
 }
 
 static void sendHello(Via v, int slot) {
@@ -284,8 +278,14 @@ static void sendHello(Via v, int slot) {
   d["id"] = deviceId();
   d["wifi"] = wifiStatus();
   d["paired"] = hasPairKey();
+  d["board"] = hw.board->name;
+  d["ready"] = touch::trusted();  // false: taps are off until it was calibrated
+  if (touch::calibrating()) d["cal"] = true;
   if (v == VIA_USB) {
-    d["touch"] = capTouch ? "GT911" : "XPT2046";
+    d["auto"] = autoBoard;
+    d["fix"] = fixes;
+    d["panel"] = hw.panelId;
+    d["touch"] = touchName(hw.touch);
     d["touches"] = touches;
     d["at"] = String(touchX) + "," + touchY;
     d["light"] = analogRead(34);
@@ -406,10 +406,14 @@ static void onLine(const char* line, Via v, int slot) {
     touchMove(d["x2"] | d["x"].as<int>(), d["y2"] | d["y"].as<int>());
     if (d["hold"] | false) screens::open(Page::Menu);
     else touchUp();
+  } else if (!strcmp(t, "touch")) {
+    touch::pretend(d["v"] | false);
 #endif
+  } else if (!strcmp(t, "cal")) {
+    touch::calibrate(millis());
   } else if (!strcmp(t, "bright")) {
     uint8_t b = constrain((int)(d["v"] | 200), 5, 255);
-    ui.putUChar("bright", b);
+    saved.putUChar("bright", b);
     baseBright = b;
   } else if (v == VIA_USB) {  // provisioning needs the cable
     if (!strcmp(t, "pair")) {
@@ -418,6 +422,14 @@ static void onLine(const char* line, Via v, int slot) {
     } else if (!strcmp(t, "wifi")) {
       wifiConfigure(d["ssid"] | "", d["pass"] | "");
       linkSend(v, slot, "{\"t\":\"ok\"}");
+    } else if (!strcmp(t, "board")) {  // which board this is, when it was not recognised; "" = work it out
+      const char* name = d["v"] | "";
+      if (*name && !findBoard(name)) return linkSend(v, slot, "{\"t\":\"denied\"}");
+      saved.putString("board", name);
+      saved.putUChar("fix", d["c"] | 0);
+      linkSend(v, slot, "{\"t\":\"ok\"}");
+      Serial.flush();
+      ESP.restart();
     } else if (!strcmp(t, "shot")) {
       sendShot();
     }
@@ -467,7 +479,7 @@ static void touchUp() {
   if (finger.held) return;
   int dx = touchX - finger.x0, dy = touchY - finger.y0;
   Page p = screens::page();
-  if (max(abs(dx), abs(dy)) < 30) {
+  if (max(abs(dx), abs(dy)) < (ui::small ? 24 : 30)) {
     // On a prompt, a press only counts if the finger stayed on the button.
     if (p == Page::Ask && max(abs(dx), abs(dy)) > 16) return;
     if (p != Page::Pet) return screens::tap(finger.x0, finger.y0);
@@ -486,8 +498,9 @@ static void pollTouch(uint32_t now) {
   static uint8_t misses = 0;
   if ((int32_t)(now - nextPoll) < 0) return;
   nextPoll = now + 30;
+  if (!touch::trusted()) return;  // unused until the crosses were tapped
   int32_t x, y;
-  if (lcd.getTouch(&x, &y)) {
+  if (touch::read(&x, &y, flip)) {
     misses = 0;
     lastTouch = now;
     if (!finger.down) return touchDown(x, y, now);
@@ -503,13 +516,13 @@ static void pollTouch(uint32_t now) {
 
 static void drawBanner(uint32_t now) {
   if (elapsed(now, bannerAt) > 6000) { bannerAt = 0; return; }
-  stage.setFont(&fonts::FreeSansBold18pt7b);
+  stage.setFont(ui::small ? &fonts::FreeSansBold12pt7b : &fonts::FreeSansBold18pt7b);
   stage.setTextDatum(lgfx::top_center);
   String s = "LEVEL " + String(extras.level) + "!";
   stage.setTextColor(INK);
-  stage.drawString(s, 243, 13);
+  stage.drawString(s, ui::W / 2 + 3, 13);
   stage.setTextColor((now / 250) & 1 ? YELLOW : CREAM);
-  stage.drawString(s, 240, 10);
+  stage.drawString(s, ui::W / 2, 10);
 }
 
 void setup() {
@@ -519,20 +532,27 @@ void setup() {
   for (int i = 0; i < 3; i++) { ledcSetup(i, 5000, 8); ledcAttachPin(pins[i], i); }
   led(0, 0, 0);
 
-  capTouch = probeGT911();
-  lcd.useTouch(capTouch);
+  hw = detectBoard();
+  saved.begin("clawd-ui", false);
+  fixes = saved.getUChar("fix", 0);
+  if (const Board* chosen = findBoard(saved.getString("board", "").c_str())) {
+    autoBoard = false;
+    hw.board = chosen;
+    if (hw.touch != Touch::GT911 && hw.touch != Touch::CST816) hw.touch = chosen->resistive;
+  }
+  ui::begin(hw.board->small);
+  lcd.setup(*hw.board, hw.touch, fixes);
   lcd.init();
-  ui.begin("clawd-ui", false);
-  flip = ui.getUChar("flip", 0);
+  flip = saved.getUChar("flip", 0);
   lcd.setRotation(flip ? 3 : 1);
-  baseBright = ui.getUChar("bright", 200);
+  baseBright = saved.getUChar("bright", 200);
   lcd.setBrightness(baseBright);
   screens::begin(emitTap, [] { setFlip(!flip); });
 
   // Grab the big buffers before the radios fragment the heap.
   stage.setColorDepth(lgfx::palette_4bit);
   hud.setColorDepth(lgfx::palette_4bit);
-  if (!stage.createSprite(480, STAGE_H) || !hud.createSprite(480, FOOTER_H)) {
+  if (!stage.createSprite(ui::W, ui::STAGE) || !hud.createSprite(ui::W, ui::FOOT_H)) {
     lcd.fillScreen(TFT_RED);
     lcd.drawString("Out of memory", 10, 10);
     while (true) delay(1000);
@@ -540,6 +560,8 @@ void setup() {
   applyPalette(stage);
   applyPalette(hud);
   clawd.begin(&stage);
+  // The only one tried on real hardware so far. List others here once Deny and Allow were pressed on them.
+  touch::begin(lcd, hw.board->name, hw.touch, !strcmp(hw.board->name, "3248S035") && hw.touch == Touch::GT911 && !fixes);
   linksBegin(onLine);
   Serial.println("{\"t\":\"boot\"}");
 }
@@ -557,6 +579,18 @@ void loop() {
     clawd.setState(state);
     hudDirty = true;
   }
+  static bool was = false;
+  if (touch::calibrating()) {  // it has the screen to itself
+    was = true;
+    finger.down = false;  // whatever was pressed before does not count afterwards
+    touch::poll(now, flip);
+    updateBright(now);
+    updateLed(now);
+    return delay(5);
+  }
+  bool back = was;
+  was = false;
+  if (back || screens::touchReady != touch::trusted()) { screens::touchReady = touch::trusted(); hudDirty = true; }
   pollTouch(now);
   screens::poll(now);
   sound::poll(now);
@@ -571,7 +605,7 @@ void loop() {
   } else {
     screens::draw(stage, now);
   }
-  pushStage(false);
+  pushStage(back);
   frameMs = millis() - now;
   if (frameMs < 40) delay(40 - frameMs);  // 25 fps
   else delay(1);

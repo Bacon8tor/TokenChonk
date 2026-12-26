@@ -36,17 +36,18 @@ def ask(s, want, tries=8, **msg):
 def shot(s, path):
     s.reset_input_buffer()
     send(s, t="shot")
-    while not s.readline().startswith(b"#SHOT"):
+    while not (head := s.readline()).startswith(b"#SHOT"):
         pass
-    img = Image.new("RGB", (480, 320))
+    w, h = map(int, head.split()[1:3])
+    img = Image.new("RGB", (w, h))
     out = []
-    for _ in range(320):
+    for _ in range(h):
         raw = base64.b64decode(s.readline().strip())
         row = []
         for n, c in struct.iter_unpack("<HH", raw):
             r, g, b = c >> 11, (c >> 5) & 63, c & 31
             row += [(r * 255 // 31, g * 255 // 63, b * 255 // 31)] * n
-        out += (row + [(255, 0, 255)] * 480)[:480]
+        out += (row + [(255, 0, 255)] * w)[:w]
     img.putdata(out)
     img.save(path)
 
@@ -68,8 +69,9 @@ if __name__ == "__main__":
             shot(s, path)
             files.append(path)
         cols = 3
-        sheet = Image.new("RGB", (480 * cols, 320 * -(-len(files) // cols)))
+        w, h = Image.open(files[0]).size
+        sheet = Image.new("RGB", (w * cols, h * -(-len(files) // cols)))
         for i, p in enumerate(files):
-            sheet.paste(Image.open(p), (480 * (i % cols), 320 * (i // cols)))
+            sheet.paste(Image.open(p), (w * (i % cols), h * (i // cols)))
         sheet.save(f"{out}/sheet.png")
         print(json.dumps(ask(s, "hello", t="hi")))

@@ -22,7 +22,8 @@ Captured from the board, showing demo data. He gets fatter from one to the next,
 
 ## Set up on Windows
 
-You need a 3.5" touchscreen board, model ESP32-3248S035C, and a USB cable that carries data.
+You need a "Cheap Yellow Display", a touchscreen board with an ESP32, from the list under [Boards](#boards),
+and a USB cable that carries data. The ESP32-3248S035C is the only one tried so far.
 
 1. Open `TokenChonk-Setup-<version>.exe`. The app is not signed, so Windows may say it protected your PC:
    choose **More info**, then **Run anyway**, if you trust where you got it.
@@ -129,7 +130,7 @@ in `~/.clawd-cyd/config.json`, then `clawd stop` and `clawd start`.
 
 ## Commands
 
-`clawd gui`, `status`, `approve`, `sound`, `dim`, `outfit`, `weather`, `ha`, `demo`, `link`, `wifi`, `wifi --off`, `bright 5-255`, `clock 12|24`, `flip`, `poke`, `start`,
+`clawd gui`, `status`, `approve`, `sound`, `dim`, `outfit`, `weather`, `ha`, `demo`, `link`, `wifi`, `wifi --off`, `bright 5-255`, `clock 12|24`, `flip`, `poke`, `board`, `calibrate`, `start`,
 `stop`, `install`, `uninstall`. The log is `~/.clawd-cyd/daemon.log`.
 
 Run `clawd stop` before flashing, because it holds the serial port.
@@ -143,10 +144,28 @@ command or fake an Allow. The rest is not encrypted. WiFi and Bluetooth connecti
 authenticated, but someone on your network could read those labels. WiFi
 details are only accepted over USB, and are stored unencrypted on the board.
 
-## Board
+## Boards
 
-ESP32-3248S035C: ST7796 480x320 panel, GT911 touch. The resistive version (3248S035R,
-XPT2046) is detected automatically but has not been tested.
+One firmware fits all of these. It works out which board it is on when it starts.
+
+| Board | Screen | State |
+|---|---|---|
+| ESP32-3248S035C | 3.5", 480x320, ST7796 | confirmed on hardware |
+| ESP32-3248S035R | 3.5", 480x320, ST7796 | built, untested |
+| ESP32-2432S024C, R | 2.4", 320x240, ILI9341 | built, untested |
+| ESP32-2432S028R | 2.8", 320x240, ILI9341 | built, untested |
+| ESP32-2432S028R with two USB ports (v3) | 2.8", 320x240, ST7789 | built, untested |
+| Guition JC2432W328C | 2.8", 320x240, ST7789 | built, untested |
+| ESP32-2432S032C, R | 3.2", 320x240, ST7789 | built, untested |
+
+Boards with an ESP32-S3 or C3 (most 4.3" and larger ones) do not work yet.
+
+- **Blank or wrong picture?** Choose the board on the setup page or in the control panel, or run
+  `clawd board` to see the names and `clawd board NAME` to choose. The 3.2" is the most likely to need it.
+  For wrong colors or a mirrored picture add `--invert`, `--swap-colors` or `--mirror`. `clawd board auto`
+  undoes the choice. This needs USB.
+- **Touch:** every board except the 3248S035C asks you to tap five crosses the first time. Until that is done
+  it ignores touches and shows permission prompts without buttons. `clawd calibrate` starts it again.
 
 ## Tests
 

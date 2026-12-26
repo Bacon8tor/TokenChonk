@@ -1,6 +1,6 @@
-// Clawd himself. Everything is drawn in 4px "cells" on a 120x55 cell stage.
+// Clawd himself. Everything is drawn in "cells" on a 120x55 cell stage; see layout.h.
 #pragma once
-#include "display.h"
+#include "layout.h"
 #include "state.h"
 
 // Palette indexes shared by every 16-colour sprite.
@@ -9,7 +9,7 @@ void applyPalette(lgfx::LGFX_Sprite& s);
 
 class Creature {
  public:
-  static const int U = 4, W = 120, H = 55;
+  static const int W = 120, H = 55;
   void begin(lgfx::LGFX_Sprite* s) { g = s; }
   void setState(const AgentState& st);
   void poke();

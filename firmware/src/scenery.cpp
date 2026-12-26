@@ -2,7 +2,9 @@
 #include <math.h>
 
 namespace scenery {
-static const int U = Creature::U, W = Creature::W, GROUND = 51;
+using ui::cell;
+using ui::S;
+static const int W = Creature::W, GROUND = 51;
 static float hour = 12;
 enum { CLEAR, CLOUDY, FOG, RAIN, SNOW, THUNDER };
 static uint8_t weather = CLEAR, holiday = 0, level = 0;
@@ -57,10 +59,8 @@ void bandPalette(lgfx::LGFX_Sprite& s, int band, int bands) {
   put(s, BG, skyAt(band, bands));
   put(s, PANEL, cur.hill);
   put(s, FLOOR, cur.ground);
-  put(s, GREEN, band >= 16 ? cur.grass : 0x7FC46B);  // grass low down, terminal text above
+  put(s, GREEN, band * 10 >= ui::P(40) ? cur.grass : 0x7FC46B);  // grass low down, terminal text above
 }
-
-static void cell(lgfx::LGFX_Sprite& s, int x, int y, int w, int h, uint8_t c) { s.fillRect(x * U, y * U, w * U, h * U, c); }
 
 // Rewards: mushrooms at level 3, a balloon at 5, a castle at 7, a rainbow at 9.
 static void rewards(lgfx::LGFX_Sprite& s, uint32_t t, bool dark, bool clock) {
@@ -121,10 +121,10 @@ static void festive(lgfx::LGFX_Sprite& s, uint32_t t, bool dark) {
     for (int i = 0; i < 3; i++) {
       uint32_t k = t + i * 700, n = k / 2100;
       float age = (k % 2100) / 1000.0f;
-      int x = 60 + (n * 97 + i * 151) % 360, y = 34 + (n * 41 + i * 23) % 50;
+      int x = S(60 + (n * 97 + i * 151) % 360), y = S(34 + (n * 41 + i * 23) % 50);
       if (age > 1.3f) continue;
       for (int j = 0; j < 14; j++) {
-        float a = j * 0.4488f, r = 42 * (1 - (1 - age / 1.3f) * (1 - age / 1.3f));
+        float a = j * 0.4488f, r = S(42) * (1 - (1 - age / 1.3f) * (1 - age / 1.3f));
         s.fillRect(x + cosf(a) * r, y + sinf(a) * r + age * age * 9, 4, 4, bulbs[(n + i + j % 2) & 3]);
       }
     }
@@ -156,21 +156,21 @@ void draw(lgfx::LGFX_Sprite& s, uint32_t t, bool clock) {
     // Overcast: no sun, moon or stars.
   } else if (dark) {
     for (int i = 0; i < 34; i++) {
-      int x = (i * 53 + 17) % 480, y = (i * 37 + 11) % 135;
+      int x = S((i * 53 + 17) % 480), y = S((i * 37 + 11) % 135);
       int tw = (t / 350 + i * 7) % 23;  // now and then one twinkles
       s.fillRect(x, y, i % 5 ? 2 : 4, i % 5 ? 2 : 4, tw == 0 ? BG : i % 3 ? GREY : CREAM);
     }
-    int mx = clock ? 440 : 404;
-    s.fillCircle(mx, 36, 18, CREAM);
-    s.fillCircle(mx + 8, 30, 16, BG);  // crescent
+    int mx = S(clock ? 440 : 404);
+    s.fillCircle(mx, S(36), S(18), CREAM);
+    s.fillCircle(mx + S(8), S(30), S(16), BG);  // crescent
   } else {
     float k = (hour - 6) / 13.4f;  // sun crosses the sky over the day
-    int x = 40 + 400 * k, y = 92 - 66 * sinf(k * 3.1416f);
-    if (clock) x = 42, y = 40;
-    s.fillCircle(x, y, 16, YELLOW);
+    int x = S(40 + 400 * k), y = S(92 - 66 * sinf(k * 3.1416f));
+    if (clock) x = S(42), y = S(40);
+    s.fillCircle(x, y, S(16), YELLOW);
     for (int i = 0; i < 8; i++) {
       float a = i * 0.7854f + t / 9000.0f;
-      s.fillRect(x + cosf(a) * 24 - 2, y + sinf(a) * 24 - 2, 4, 4, YELLOW);
+      s.fillRect(x + cosf(a) * S(24) - 2, y + sinf(a) * S(24) - 2, 4, 4, YELLOW);
     }
   }
   if (weather == THUNDER && t % 5200 < 160) {
@@ -191,7 +191,7 @@ void draw(lgfx::LGFX_Sprite& s, uint32_t t, bool clock) {
     cell(s, x, top, 1, GROUND + 1 - top, PANEL);
   }
   tree(s, 6, 14); tree(s, 15, 9); tree(s, 104, 11); tree(s, 113, 16);
-  cell(s, 0, GROUND + 1, W, 3, FLOOR);
+  s.fillRect(0, ui::P(GROUND + 1), ui::W, ui::STAGE - ui::P(GROUND + 1), FLOOR);
   for (int i = 0; i < 46; i++) {  // tufts leaning in the breeze
     int x = (i * 29 + 3) % W, h = 1 + i % 3;
     cell(s, x, GROUND + 1 - h, 1, h, GREEN);
@@ -208,12 +208,12 @@ void draw(lgfx::LGFX_Sprite& s, uint32_t t, bool clock) {
   if (weather == RAIN || weather == THUNDER) {
     for (int i = 0; i < 44; i++) {
       int y = (t / 3 + i * 97) % 230 - 14;
-      s.fillRect((i * 71 + 480 - y / 5) % 480, y, 2, 12, i % 3 ? BLUE : GREY);
+      s.fillRect(S((i * 71 + 480 - y / 5) % 480), S(y), 2, S(12), i % 3 ? BLUE : GREY);
     }
   } else if (weather == SNOW) {
     for (int i = 0; i < 40; i++) {
       int y = (t / (18 + i % 4 * 5) + i * 61) % 224 - 4, d = i % 3 ? 3 : 5;
-      s.fillRect((i * 83 + (int)(9 * sinf(t / 1100.0f + i)) + 480) % 480, y, d, d, CREAM);
+      s.fillRect(S((i * 83 + (int)(9 * sinf(t / 1100.0f + i)) + 480) % 480), S(y), d, d, CREAM);
     }
   } else if (weather == FOG) {
     for (int i = 0; i < 5; i++)
@@ -221,7 +221,7 @@ void draw(lgfx::LGFX_Sprite& s, uint32_t t, bool clock) {
   } else if (dark) {
     for (int i = 0; i < 6; i++) {  // fireflies
       if ((t / 300 + i * 5) % 9 < 4) continue;
-      s.fillRect(240 + 215 * sinf(t / 5200.0f + i * 1.3f), 165 + 22 * sinf(t / 1900.0f + i * 2.1f), 4, 4, YELLOW);
+      s.fillRect(S(240 + 215 * sinf(t / 5200.0f + i * 1.3f)), S(165 + 22 * sinf(t / 1900.0f + i * 2.1f)), 4, 4, YELLOW);
     }
   } else {
     int x = 60 + lroundf(50 * sinf(t / 7000.0f)), y = 38 + lroundf(5 * sinf(t / 900.0f));  // butterfly

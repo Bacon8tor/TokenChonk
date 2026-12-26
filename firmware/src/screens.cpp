@@ -6,9 +6,8 @@ namespace screens {
 Extras extras;
 SessionCard peers[6];
 int peerCount = 0;
-bool footerDirty = false;
+bool footerDirty = false, touchReady = false;
 
-static const int TOP = 28, FOOT = 248;  // where the stage and footer sit on screen
 static void (*emit)(const char*) = nullptr;
 static void (*flipScreen)() = nullptr;
 static Page cur = Page::Pet;
@@ -16,7 +15,8 @@ static uint32_t openedAt = 0;
 static char current[9] = "";
 
 // ---- permission prompt ----
-static const int COLS = 57, ROWS = 11, ROW_H = 17, MAX_ROWS = 700;
+static const int ROW_H = 17, MAX_ROWS = 700;
+static int COLS = 57, ROWS = 11, TEXT_Y = 30;
 static char askId[20] = "", text[2600];
 static int got = 0, parts = 0, partNext = 0;
 static uint16_t rowAt[MAX_ROWS + 1];
@@ -27,7 +27,11 @@ static uint32_t askAt = 0, sentAt = 0;
 static uint8_t sent = 0, resends = 0;  // sent: 1 allow, 2 deny
 
 Page page() { return cur; }
-void begin(void (*e)(const char*), void (*f)()) { emit = e; flipScreen = f; }
+void begin(void (*e)(const char*), void (*f)()) {
+  emit = e;
+  flipScreen = f;
+  if (ui::small) { COLS = 37; ROWS = 7; TEXT_Y = 28; }
+}
 void setCurrent(const char* id) { strlcpy(current, id, sizeof current); }
 
 void open(Page p) {
@@ -130,15 +134,15 @@ static void drawAsk(lgfx::LGFX_Sprite& g) {
   g.setTextDatum(lgfx::middle_left);
   g.setFont(&fonts::FreeSansBold9pt7b);
   g.setTextColor(YELLOW);
-  String q = fit(g, String("Allow ") + askTool + "?", 300);
+  String q = fit(g, String("Allow ") + askTool + "?", ui::S(300));
   g.drawString(q, 10, 14);
   int w = g.textWidth(q);
   g.setFont(&fonts::FreeSans9pt7b);
   g.setTextColor(GREY);
-  g.drawString(fit(g, askProject, 450 - w), 24 + w, 14);
+  g.drawString(fit(g, askProject, ui::W - 30 - w), 24 + w, 14);
   g.setFont(&fonts::AsciiFont8x16);
   g.setTextDatum(lgfx::top_left);
-  char line[COLS + 1];
+  char line[64];
   for (int r = 0; r < ROWS && scroll + r < rows; r++) {
     const char* s = body + rowAt[scroll + r];
     int n = min(COLS, rowAt[scroll + r + 1] - rowAt[scroll + r]);
@@ -146,12 +150,12 @@ static void drawAsk(lgfx::LGFX_Sprite& g) {
     line[n] = 0;
     if (char* nl = strchr(line, '\n')) *nl = 0;
     g.setTextColor(CREAM);
-    g.drawString(line, 10, 30 + r * ROW_H);
+    g.drawString(line, 10, TEXT_Y + r * ROW_H);
   }
   if (rows > ROWS) {
-    int h = max(16, 186 * ROWS / rows);
-    g.fillRect(472, 30, 4, 186, GREY_D);
-    g.fillRect(472, 30 + (186 - h) * scroll / (rows - ROWS), 4, h, YELLOW);
+    int all = ROWS * ROW_H - 1, h = max(16, all * ROWS / rows), x = ui::W - 8;
+    g.fillRect(x, TEXT_Y, 4, all, GREY_D);
+    g.fillRect(x, TEXT_Y + (all - h) * scroll / (rows - ROWS), 4, h, YELLOW);
   }
 }
 
@@ -159,18 +163,20 @@ static void drawAsk(lgfx::LGFX_Sprite& g) {
 static void drawList(lgfx::LGFX_Sprite& g, uint32_t now) {
   g.fillScreen(INK);
   for (int i = 0; i < peerCount; i++) {
-    int x = 8 + i % 3 * 156, y = 4 + i / 3 * 108;
+    // Three across, two down.
+    const int w = ui::small ? 101 : 152, h = ui::small ? 71 : 104, foot = ui::small ? 10 : 14;
+    int x = (ui::small ? 5 : 8) + i % 3 * (w + 4), y = (ui::small ? 3 : 4) + i / 3 * (h + 4);
     bool here = !strcmp(peers[i].id, current);
-    g.fillRoundRect(x, y, 152, 104, 8, here ? CLAY : GREY_D);
-    g.fillRoundRect(x + 3, y + 3, 146, 98, 6, INK);
-    Creature::mini(g, x + 76, y + 76, peers[i].fat / 100.0f, peers[i].mood, now + i * 377);
+    g.fillRoundRect(x, y, w, h, 8, here ? CLAY : GREY_D);
+    g.fillRoundRect(x + 3, y + 3, w - 6, h - 6, 6, INK);
+    Creature::mini(g, x + w / 2, y + (ui::small ? 50 : 76), peers[i].fat / 100.0f, peers[i].mood, now + i * 377);
     g.setFont(&fonts::Font2);
     g.setTextColor(CREAM);
     g.setTextDatum(lgfx::middle_left);
-    g.drawString(fit(g, peers[i].project, 98), x + 8, y + 90);
+    g.drawString(fit(g, peers[i].project, w - 54), x + 8, y + h - foot);
     g.setTextDatum(lgfx::middle_right);
     g.setTextColor(peers[i].fat < 55 ? GREY : peers[i].fat < 80 ? YELLOW : RED);
-    g.drawString(String(peers[i].fat) + "%", x + 144, y + 90);
+    g.drawString(String(peers[i].fat) + "%", x + w - 8, y + h - foot);
   }
 }
 
@@ -179,20 +185,22 @@ static void drawMenu(lgfx::LGFX_Sprite& g) {
   static const char* hats[] = {"None", "Beanie", "Party hat", "Cowboy", "Wizard", "Crown", "Top hat", "Santa", "Witch", "Lucky hat"};
   g.fillScreen(INK);
   g.setFont(&fonts::FreeSans9pt7b);
-  const char* name[4] = {"Rotate", "Sound", "Hat", "Night dim"};
+  const int step = ui::small ? 78 : 117, w = step - (ui::small ? 4 : 5), h = ui::small ? 69 : 100, left = ui::small ? 6 : 8;
+  const int top = ui::small ? 4 : 6, second = ui::small ? 77 : 112;
+  const char* name[4] = {"Rotate", "Sound", "Hat", ui::small ? "Dim" : "Night dim"};
   const char* val[4] = {"180", extras.mute ? "off" : "on", hats[extras.hat % 10], extras.dim ? "on" : "off"};
   for (int i = 0; i < 4; i++) {
-    int x = 8 + i * 117;
-    button(g, x, 6, 112, 100, GREY_D, CREAM, "");
-    g.drawString(name[i], x + 56, 40);
+    int x = left + i * step;
+    button(g, x, top, w, h, GREY_D, CREAM, "");
+    g.drawString(name[i], x + w / 2, ui::small ? 27 : 40);
     g.setTextColor(YELLOW);
-    g.drawString(val[i], x + 56, 70);
+    g.drawString(fit(g, val[i], w), x + w / 2, ui::small ? 50 : 70);
   }
-  for (int i = 0; i < extras.buttons; i++) button(g, 8 + i * 117, 112, 112, 100, BLUE, CREAM, extras.button[i]);
+  for (int i = 0; i < extras.buttons; i++) button(g, left + i * step, second, w, h, BLUE, CREAM, extras.button[i]);
   if (!extras.buttons) {
     g.setTextDatum(lgfx::middle_center);
     g.setTextColor(GREY);
-    g.drawString("Lights go here: run  clawd ha setup", 240, 160);
+    g.drawString(ui::small ? "Lights: run  clawd ha setup" : "Lights go here: run  clawd ha setup", ui::W / 2, second + h / 2 - 2);
   }
 }
 
@@ -203,36 +211,53 @@ void draw(lgfx::LGFX_Sprite& g, uint32_t now) {
 }
 
 void footer(lgfx::LGFX_Sprite& g) {
+  const int mid = ui::W / 2, bw = ui::small ? 90 : 140, bh = ui::small ? 52 : 58, by = ui::small ? 6 : 7, right = ui::W - 10 - bw;
+  const int y1 = ui::small ? 21 : 26, y2 = ui::small ? 42 : 48;
   g.fillScreen(PANEL);
-  g.setFont(&fonts::FreeSansBold12pt7b);
+  g.setFont(ui::small ? &fonts::FreeSansBold9pt7b : &fonts::FreeSansBold12pt7b);
   if (cur == Page::Ask) {
     bool ok = !cut && readAll;
+    if (!touchReady) {
+      g.setTextDatum(lgfx::middle_center);
+      g.setTextColor(CREAM);
+      g.drawString("Answer on the PC", mid, y1);
+      g.setFont(&fonts::FreeSans9pt7b);
+      g.setTextColor(GREY);
+      g.drawString("Touch is not set up: clawd calibrate", mid, y2);
+      return;
+    }
     if (sent) {
       g.setTextDatum(lgfx::middle_center);
       g.setTextColor(CREAM);
-      g.drawString(sent == 1 ? "Allowing..." : "Denying...", 240, 36);
+      g.drawString(sent == 1 ? "Allowing..." : "Denying...", mid, ui::FOOT_H / 2);
       return;
     }
-    button(g, 10, 7, 140, 58, RED, CREAM, "Deny");
-    button(g, 330, 7, 140, 58, ok ? GREEN : GREY_D, ok ? INK : GREY, "Allow");
+    button(g, 10, by, bw, bh, RED, CREAM, "Deny");
+    button(g, right, by, bw, bh, ok ? GREEN : GREY_D, ok ? INK : GREY, "Allow");
     g.setFont(&fonts::FreeSans9pt7b);
     g.setTextColor(ok ? GREY : YELLOW);
-    g.drawString(cut ? "Too long to show" : ok ? "Just this once" : "Scroll to the end", 240, 26);
-    g.drawString(cut ? "Allow it on the PC" : ok ? "or answer on PC" : "to allow it", 240, 48);
+    if (ui::small) {
+      g.drawString(cut ? "Too long" : ok ? "Just once" : "Read to the", mid, y1);
+      g.drawString(cut ? "Allow on PC" : ok ? "or use the PC" : "end to allow", mid, y2);
+      return;
+    }
+    g.drawString(cut ? "Too long to show" : ok ? "Just this once" : "Scroll to the end", mid, y1);
+    g.drawString(cut ? "Allow it on the PC" : ok ? "or answer on PC" : "to allow it", mid, y2);
   } else if (cur == Page::List) {
-    button(g, 330, 7, 140, 58, CLAY, CREAM, "Auto");
+    button(g, right, by, bw, bh, CLAY, CREAM, "Auto");
     g.setFont(&fonts::FreeSans9pt7b);
     g.setTextDatum(lgfx::middle_left);
     g.setTextColor(CREAM);
-    g.drawString(peerCount ? "Tap a session to watch it" : "No Claude sessions", 12, 24);
+    g.drawString(peerCount ? "Tap a session to watch it" : "No Claude sessions", 12, y1 - 2);
     g.setTextColor(GREY);
-    g.drawString("Auto picks the busiest for you", 12, 48);
+    g.drawString(ui::small ? "Auto picks the busiest" : "Auto picks the busiest for you", 12, y2);
   } else {
-    button(g, 330, 7, 140, 58, CLAY, CREAM, "Close");
+    button(g, right, by, bw, bh, CLAY, CREAM, "Close");
     g.setTextDatum(lgfx::middle_left);
-    g.drawString("Level " + String(extras.level), 12, 22);
-    g.fillRoundRect(12, 42, 300, 12, 4, GREY_D);
-    if (extras.xp) g.fillRoundRect(12, 42, max(8, extras.xp * 3), 12, 4, YELLOW);
+    g.drawString("Level " + String(extras.level), 12, ui::small ? 19 : 22);
+    const int len = ui::small ? 200 : 300, y = ui::small ? 38 : 42;
+    g.fillRoundRect(12, y, len, 12, 4, GREY_D);
+    if (extras.xp) g.fillRoundRect(12, y, max(8, extras.xp * len / 100), 12, 4, YELLOW);
   }
 }
 
@@ -244,32 +269,32 @@ void dragStart(uint32_t now) {
 }
 
 void drag(int y0, int dy) {
-  if (cur == Page::Ask && !sent && y0 < FOOT) setScroll(scrollFrom - dy / ROW_H);
+  if (cur == Page::Ask && !sent && y0 < ui::FOOT) setScroll(scrollFrom - dy / ROW_H);
 }
 
 void tap(int x, int y) {
   if (cur == Page::Ask) {
-    if (!touchOk || sent) return;
-    if (y < FOOT) return setScroll(scroll + (y < (TOP + FOOT) / 2 ? 1 - ROWS : ROWS - 1));
-    if (x < 160) answer(2);
-    else if (x > 320 && !cut && readAll) answer(1);
+    if (!touchReady || !touchOk || sent) return;
+    if (y < ui::FOOT) return setScroll(scroll + (y < (ui::HEAD + ui::FOOT) / 2 ? 1 - ROWS : ROWS - 1));
+    if (x < ui::W / 3) answer(2);
+    else if (x > ui::W * 2 / 3 && !cut && readAll) answer(1);
     if (sent) sound::play(sound::Tap);
     return;
   }
   sound::play(sound::Tap);
-  if (y >= FOOT) {
-    if (cur == Page::List && x > 320) emit("view auto");
+  if (y >= ui::FOOT) {
+    if (cur == Page::List && x > ui::W * 2 / 3) emit("view auto");
     return open(Page::Pet);
   }
-  y -= TOP;
+  y -= ui::HEAD;
   if (cur == Page::List) {
-    int i = constrain(x / 160, 0, 2) + (y > 108 ? 3 : 0);
+    int i = constrain(x * 3 / ui::W, 0, 2) + (y > ui::STAGE / 2 - 2 ? 3 : 0);
     if (i < peerCount) emit((String("view ") + peers[i].id).c_str());
     open(Page::Pet);
   } else if (cur == Page::Menu) {
-    int i = constrain(x / 120, 0, 3);
+    int i = constrain(x * 4 / ui::W, 0, 3);
     if (y < 0) return;
-    if (y < 109) {
+    if (y < ui::STAGE / 2 - 1) {
       if (i == 0) flipScreen();
       else emit(i == 1 ? "sound" : i == 2 ? "outfit" : "dim");
     } else if (i < extras.buttons) {

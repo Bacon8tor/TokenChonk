@@ -1,83 +1,40 @@
-// ESP32-3248S035 (3.5" CYD): ST7796 panel, GT911 (C) or XPT2046 (R) touch.
+// The classic ESP32 "Cheap Yellow Displays". They share the panel's SPI pins (14, 13, 12, CS 15, DC 2), the LED,
+// the speaker and the light sensor. The panel chip, touch chip and backlight pin differ, and are found at start.
 #pragma once
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
 
+enum class Panel : uint8_t { ST7796, ILI9341, ILI9341_2, ST7789 };
+enum class Touch : uint8_t { GT911, CST816, XPT_SHARED, XPT_OWN };  // XPT2046 on the panel's bus, or on pins of its own
+
+struct Board {
+  const char* name;
+  Panel panel;
+  bool small;  // 320x240 instead of 480x320
+  uint8_t backlight;
+  Touch resistive;  // where the XPT2046 is when there is no capacitive chip
+  bool invert;
+  uint8_t rotate;  // panel mounting: 1..3 quarter turns, +4 mirrored
+};
+extern const Board BOARDS[];
+extern const int BOARD_COUNT;
+const Board* findBoard(const char* name);  // nullptr if there is none
+
+// Corrections for a batch whose panel differs from the usual one.
+enum Fix : uint8_t { FIX_INVERT = 1, FIX_SWAP = 2, FIX_MIRROR = 4 };
+
+struct Found {
+  const Board* board;
+  Touch touch;
+  uint32_t panelId;  // what the panel said, FFFFFF when it cannot be read
+};
+Found detectBoard();
+const char* touchName(Touch t);
+
 class CydDisplay : public lgfx::LGFX_Device {
-  lgfx::Panel_ST7796 _panel;
   lgfx::Bus_SPI _bus;
   lgfx::Light_PWM _light;
-  lgfx::Touch_GT911 _gt911;
-  lgfx::Touch_XPT2046 _xpt;
 
  public:
-  CydDisplay() {
-    {
-      auto c = _bus.config();
-      c.spi_host = HSPI_HOST;
-      c.freq_write = 40000000;
-      c.freq_read = 8000000;
-      c.pin_sclk = 14;
-      c.pin_mosi = 13;
-      c.pin_miso = 12;
-      c.pin_dc = 2;
-      c.dma_channel = SPI_DMA_CH_AUTO;
-      _bus.config(c);
-      _panel.setBus(&_bus);
-    }
-    {
-      auto c = _panel.config();
-      c.pin_cs = 15;
-      c.pin_rst = -1;
-      c.panel_width = 320;
-      c.panel_height = 480;
-      c.readable = false;  // SDO is not connected on this board
-      c.invert = false;
-      c.rgb_order = false;
-      c.bus_shared = true;
-      _panel.config(c);
-    }
-    {
-      auto c = _light.config();
-      c.pin_bl = 27;
-      c.freq = 12000;
-      c.pwm_channel = 7;
-      _light.config(c);
-      _panel.setLight(&_light);
-    }
-    setPanel(&_panel);
-  }
-
-  // Call before init(). The two board variants differ only in touch chip.
-  void useTouch(bool capacitive) {
-    if (capacitive) {
-      auto c = _gt911.config();
-      c.i2c_port = 0;
-      c.pin_sda = 33;
-      c.pin_scl = 32;
-      c.pin_rst = 25;
-      c.pin_int = -1;
-      c.freq = 400000;
-      c.x_max = 319;
-      c.y_max = 479;
-      _gt911.config(c);
-      _panel.setTouch(&_gt911);
-    } else {
-      auto c = _xpt.config();
-      c.spi_host = HSPI_HOST;
-      c.pin_sclk = 14;
-      c.pin_mosi = 13;
-      c.pin_miso = 12;
-      c.pin_cs = 33;
-      c.pin_int = 36;
-      c.freq = 1000000;
-      c.bus_shared = true;
-      c.x_min = 300;
-      c.x_max = 3900;
-      c.y_min = 300;
-      c.y_max = 3900;
-      _xpt.config(c);
-      _panel.setTouch(&_xpt);
-    }
-  }
+  void setup(const Board& b, Touch touch, uint8_t fixes);  // call before init()
 };

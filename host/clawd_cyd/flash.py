@@ -63,7 +63,7 @@ def explain(out: str) -> str:
     if "Access is denied" in out or "PermissionError" in out or "port is busy" in out:
         return "another program is using the board; close it (Arduino, a serial monitor) and try again"
     if "This chip is" in out:
-        return "this is not the right kind of board; it needs an ESP32-3248S035C"
+        return "this board has another kind of chip; only the 2.4 to 3.5 inch boards with a plain ESP32 work, not ESP32-S3 or C3"
     if "Failed to connect" in out or "No serial data" in out:
         return "the board did not answer; hold its BOOT button, press Try again, and let go when the bar moves"
     if "could not open port" in out or "ClearCommError" in out or "WriteFile failed" in out:

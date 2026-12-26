@@ -5,6 +5,7 @@ import base64
 import json
 import socket
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -277,6 +278,9 @@ def test_daemon_end_to_end(tmp_path, monkeypatch):
         assert (await http(port, "POST", "/hook", {}, "Origin: http://evil.test\r\n"))[0] == 403
         assert (await http(port, "POST", "/board", {"t": "wifi", "ssid": "x"}))[0] == 503
         assert (await http(port, "POST", "/board", {"t": "ask"}))[0] == 400
+        assert (await http(port, "POST", "/board", {"t": "board", "v": "2432S028"}))[0] == 503  # only over USB
+        assert (await http(port, "POST", "/board", {"t": "board", "v": "toaster"}))[0] == 400
+        assert "board" not in board.got
         assert (await http(port, "POST", "/config", {"key": "x"}))[0] == 400
 
         async def until(ok):
@@ -554,3 +558,29 @@ def test_older_installs_skip_setup(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "CONFIG", tmp_path / "config.json")
     (tmp_path / "config.json").write_text(json.dumps({"key": "k", "device_id": "64B2"}))
     assert config.load()["setup"] is True
+
+
+def test_board_names_match_the_firmware():
+    import re
+    src = (Path(__file__).resolve().parents[2] / "firmware/src/display.cpp").read_text("utf-8")
+    assert [n for n in re.findall(r'^    \{"(\w+)", Panel::', src, re.M) if n != "TEST320"] == list(config.BOARDS)
+
+
+def test_choosing_the_board():
+    class Usb(links.Link):
+        name, reply = "usb", "ok"
+
+        async def _write(self, data):
+            self.said = json.loads(data)
+            self.inbox.put_nowait({"t": self.reply})
+
+    async def go():
+        d = daemon.Daemon(dict(config.DEFAULTS), 0)
+        d.link = Usb()
+        assert await d.route("POST", "/board", {"t": "board", "v": "2432S032", "c": 3}) == (200, {"ok": True})
+        assert d.link.said == {"t": "board", "v": "2432S032", "c": 3} and d.relink
+        assert (await d.route("POST", "/board", {"t": "board", "v": "", "c": 8}))[0] == 400
+        d.link.reply = "denied"
+        with pytest.raises(links.LinkError):
+            await d.route("POST", "/board", {"t": "board", "v": "2432S024"})
+    asyncio.run(go())

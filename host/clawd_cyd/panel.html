@@ -69,9 +69,12 @@ label.f{display:block;margin-top:10px}label.f span{display:block;font-size:13px;
   <p id="t2" role="status"></p>
   <div id="flashbox" hidden>
     <label class="f" id="portbox"><span>Which one is the board?</span><select id="port"></select></label>
-    <label class="check"><input type="checkbox" id="mine"><span>This is a 3.5" touchscreen board, model ESP32-3248S035C, and everything on it can be replaced.</span></label>
+    <label class="check"><input type="checkbox" id="mine"><span>This is a "Cheap Yellow Display" with a plain ESP32 (2.4" to 3.5", see the list in the README), and everything on it can be replaced.</span></label>
     <div class="btns"><button class="main" id="flash" disabled>Put Clawd on the board</button></div></div>
-  <div id="flashing" hidden><div class="bar" role="progressbar" aria-label="Writing to the board" aria-valuemin="0" aria-valuemax="100" id="flashpb"><i id="flashbar" style="background:var(--clay);transition:width .3s"></i></div></div></section>
+  <div id="flashing" hidden><div class="bar" role="progressbar" aria-label="Writing to the board" aria-valuemin="0" aria-valuemax="100" id="flashpb"><i id="flashbar" style="background:var(--clay);transition:width .3s"></i></div></div>
+  <div id="model2"><div class="row"><label for="kind2">Board type<div class="soft small">Change it if the screen is blank or wrong. Needs USB.</div></label><select id="kind2"></select></div>
+  <div class="row"><label for="fix2">Picture</label><select id="fix2"></select></div>
+  <div class="row"><span id="touch2"></span><button type="button" id="cal2">Set up touch</button></div></div></section>
 
 <section class="card step" id="s3"><span class="n" aria-hidden="true">3</span><h2>Connect Claude Code</h2>
   <p id="t3" role="status"></p><p id="noclaude" class="poor small" hidden>Claude Code was not found on this computer. You can connect now and install it later.</p>
@@ -125,6 +128,9 @@ label.f{display:block;margin-top:10px}label.f span{display:block;font-size:13px;
 <section class="card"><h2>Connection</h2>
   <p id="board" class="soft"></p><p id="problem" class="err"></p>
   <div class="row"><label for="mode">Connect by</label><select id="mode"><option value="auto">Automatic</option><option value="usb">USB</option><option value="wifi">WiFi</option><option value="ble">Bluetooth</option></select></div>
+  <div id="model"><div class="row"><label for="kind">Board type<div class="soft small">Change it if the screen is blank or wrong. Needs USB.</div></label><select id="kind"></select></div>
+  <div class="row"><label for="fix">Picture</label><select id="fix"></select></div>
+  <div class="row"><span id="touch"></span><button type="button" id="cal">Set up touch</button></div></div>
   <div class="row"><span id="fwnote"></span><button id="again">Set up a board</button></div>
   <form id="wifiform"><label class="f"><span>WiFi name (2.4 GHz)</span><input id="ssid" type="text" autocomplete="off" maxlength="32"></label>
   <label class="f"><span>WiFi password</span><input id="pass" type="password" autocomplete="off" maxlength="63"></label>
@@ -219,7 +225,19 @@ function show() {
   put("quiet", !!c.quiet, "checked"); $("hours").hidden = !c.quiet;
   if (c.quiet) { const [a, b] = c.quiet.split("-"); put("qa", +a); put("qb", +b); }
   const b = S.board;
-  $("board").textContent = b.id ? "Clawd-" + b.id + ", firmware " + b.fw + (/^\d/.test(b.wifi || "") ? ", WiFi " + b.wifi : "") : "Plug the board in by USB to pair it.";
+  $("board").textContent = b.id ? "Clawd-" + b.id + (b.board ? ", " + b.board : "") + ", firmware " + b.fw + (/^\d/.test(b.wifi || "") ? ", WiFi " + b.wifi : "") : "Plug the board in by USB to pair it.";
+  for (const n of ["", "2"]) {
+    const usb = S.link === "usb";
+    $("model" + n).hidden = !b.board; if (!b.board) continue;
+    if (!$("kind" + n).options.length) {
+      $("kind" + n).replaceChildren(...[["", "Found by itself"], ...Object.entries(P.boards)].map(([v, t]) => { const o = el("option", t); o.value = v; return o; }));
+      $("fix" + n).replaceChildren(...[...Array(8).keys()].map(i => { const o = el("option", ["Inverted", "Red and blue swapped", "Mirrored"].filter((_, k) => i >> k & 1).join(", ") || "Normal"); o.value = i; return o; }));
+    }
+    $("kind" + n).disabled = $("fix" + n).disabled = !usb;
+    if ("auto" in b) { put("kind" + n, b.auto ? "" : b.board); put("fix" + n, b.fix || 0); }
+    $("kind" + n).options[0].textContent = "Found by itself" + (b.auto ? ": " + b.board : "");
+    $("touch" + n).textContent = b.ready ? "Touch is ready" : "Touch is off until you tap the crosses";
+  }
   const upd = P.fw && b.fw && older(b.fw, P.fw);
   $("fwnote").textContent = upd ? "Clawd " + P.fw + " is ready for this board" : "New board, or trouble with this one?";
   $("again").textContent = upd ? "Update" : "Set up a board";
@@ -326,6 +344,15 @@ for (const n of ["", "2"]) $("wifiform" + n).onsubmit = async e => {
   }
   note.textContent = "Could not connect. Check the name and password, and that the network is 2.4 GHz.";
 };
+for (const n of ["", "2"]) {
+  $("kind" + n).onchange = $("fix" + n).onchange = e => { busyUntil["kind" + n] = busyUntil["fix" + n] = Date.now() + 8000; e.target.blur();
+    run("/board", {t: "board", v: $("kind" + n).value, c: +$("fix" + n).value}, "Saved. The board is restarting"); };
+  $("cal" + n).onclick = async () => {
+    if (!await run("/board", {t: "cal"}, "Tap the crosses on the screen")) return;
+    for (let i = 0; i < 30; i++) { await new Promise(r => setTimeout(r, 2000)); if (!(await api("/hello", {go: 1}).catch(() => ({}))).cal) break; }
+    poll();
+  };
+}
 $("wifioff").onclick = () => run("/board", {t: "wifi", ssid: "", pass: ""}, "WiFi is off on the board");
 $("wxform").onsubmit = async e => { e.preventDefault(); if (!$("town").value.trim()) return toast("Give a town");
   const r = await run("/weather", {place: $("town").value, unit: $("unit").value}); if (r) { toast("Showing " + r.name); $("town").value = ""; } };

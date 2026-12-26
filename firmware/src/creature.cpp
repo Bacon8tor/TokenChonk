@@ -15,7 +15,7 @@ static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 static float smooth(float v) { v = clamp01(v); return v * v * (3 - 2 * v); }
 static float wave(uint32_t t, float periodMs, float phase = 0) { return sinf(t * 6.2832f / periodMs + phase); }
 
-void Creature::cell(int x, int y, int w, int h, uint8_t c) { g->fillRect(x * U, y * U, w * U, h * U, c); }
+void Creature::cell(int x, int y, int w, int h, uint8_t c) { ui::cell(*g, x, y, w, h, c); }
 
 void Creature::setState(const AgentState& s) {
   uint32_t now = millis();
@@ -39,11 +39,12 @@ float Creature::halfWidth(float q) const {
 }
 
 void Creature::spark(int cx, int cy, int r, float a, uint8_t c) {
+  const int u = ui::small ? 3 : 4;
   for (int i = 0; i < 8; i++) {
-    float an = a + i * 0.7854f, rr = r * U * (i & 1 ? 0.72f : 1.0f);
+    float an = a + i * 0.7854f, rr = ui::P(r) * (i & 1 ? 0.72f : 1.0f);
     // Plain squares: LovyanGFX's anti-aliased lines crash on paletted sprites.
-    for (float d = 0; d <= rr; d += U * 0.75f)
-      g->fillRect(cx * U + (int)(cosf(an) * d) - U / 2, cy * U + (int)(sinf(an) * d) - U / 2, U, U, c);
+    for (float d = 0; d <= rr; d += u * 0.75f)
+      g->fillRect(ui::P(cx) + (int)(cosf(an) * d) - u / 2, ui::P(cy) + (int)(sinf(an) * d) - u / 2, u, u, c);
   }
 }
 
@@ -151,7 +152,7 @@ void Creature::snack(int x, int y) {
 }
 
 void Creature::mini(lgfx::LGFX_Sprite& g, int x, int y, float fat, Mood mood, uint32_t now) {
-  const int u = 3;
+  const int u = ui::small ? 2 : 3;
   auto box = [&](int cx, int cy, int w, int h, uint8_t c) { g.fillRect(x + cx * u, y + cy * u, w * u, h * u, c); };
   bool asleep = mood == Mood::Sleep, wait = mood == Mood::Wait, rest = asleep || mood == Mood::Idle || mood == Mood::Done;
   int bob = wait ? (now / 180) % 3 : rest ? 0 : (now / 200) & 1;
@@ -166,11 +167,11 @@ void Creature::mini(lgfx::LGFX_Sprite& g, int x, int y, float fat, Mood mood, ui
   for (int e : {-4, 2}) box(e, t + (shut ? 4 : 2), 2, shut ? 1 : 3, INK);
   g.setTextDatum(lgfx::middle_center);
   g.setFont(&fonts::FreeSansBold9pt7b);
-  if (asleep) { g.setTextColor(GREY); g.drawString((now / 700) & 1 ? "z" : "Z z", x + 50, y + t * u - 2); }
-  if (wait) { g.setTextColor(YELLOW); g.drawString("!", x + 58, y + t * u + 4); }
-  if (mood == Mood::Error) { g.setTextColor(RED); g.drawString("x", x + 58, y + t * u + 4); }
+  if (asleep) { g.setTextColor(GREY); g.drawString((now / 700) & 1 ? "z" : "Z z", x + ui::S(50), y + t * u - 2); }
+  if (wait) { g.setTextColor(YELLOW); g.drawString("!", x + ui::S(58), y + t * u + 4); }
+  if (mood == Mood::Error) { g.setTextColor(RED); g.drawString("x", x + ui::S(58), y + t * u + 4); }
   if (!rest && !wait && mood != Mood::Error)
-    for (int i = 0; i < 3; i++) g.fillRect(x + 48 + i * 7, y + t * u + 2 - (int)((now / 200) % 3 == i) * 4, 4, 4, CREAM);
+    for (int i = 0; i < 3; i++) g.fillRect(x + (int)ui::S(48) + i * 7, y + t * u + 2 - (int)((now / 200) % 3 == i) * 4, 4, 4, CREAM);
 }
 
 void Creature::shades() {
@@ -188,13 +189,13 @@ void Creature::clock() {
   static const uint16_t glyph[10] = {0x7B6F, 0x2C97, 0x73E7, 0x73CF, 0x5BC9, 0x79CF, 0x79EF, 0x7249, 0x7BEF, 0x7BCF};
   if (!hhmm[0]) return;
   uint8_t ink = scenery::night() ? CREAM : INK;
-  const int Z = 3 * U, STEP = 11 * U, COLON = 5 * U;
-  int width = -2 * U;
+  const int Z = ui::S(12), STEP = ui::S(44), COLON = ui::S(20);
+  int width = -ui::S(8);
   for (const char* p = hhmm; *p; p++) width += *p == ':' ? COLON : STEP;
-  int x = (W * U - width) / 2, y = 2;
+  int x = (ui::W - width) / 2, y = 2;
   for (const char* p = hhmm; *p; p++) {
     if (*p == ':') {
-      if ((t / 500) & 1) { g->fillRect(x, y + 4 * U, 3 * U, 3 * U, ink); g->fillRect(x, y + 10 * U, 3 * U, 3 * U, ink); }
+      if ((t / 500) & 1) { g->fillRect(x, y + ui::S(16), Z, Z, ink); g->fillRect(x, y + ui::S(40), Z, Z, ink); }
       x += COLON;
       continue;
     }
@@ -204,11 +205,11 @@ void Creature::clock() {
     x += STEP;
   }
   g->setTextColor(ink);
-  g->setFont(&fonts::FreeSansBold12pt7b);
+  g->setFont(ui::small ? &fonts::FreeSansBold9pt7b : &fonts::FreeSansBold12pt7b);
   g->setTextDatum(lgfx::bottom_left);
-  if (ampm[0]) g->drawString(ampm, x + 2, y + 15 * U);
+  if (ampm[0]) g->drawString(ampm, x + 2, y + ui::S(60));
   g->setTextDatum(lgfx::top_center);
-  g->drawString(date, W * U / 2, y + 16 * U);
+  g->drawString(date, ui::W / 2, y + ui::S(64));
 }
 
 void Creature::body(const Pose& p) {
@@ -506,7 +507,7 @@ void Creature::draw(uint32_t now) {
       int bx = 100, by = 12;
       cell(cxCell + side + 3, top - 1, 2, 2, CREAM);
       cell(cxCell + side + 6, top - 5, 3, 3, CREAM);
-      g->fillEllipse(bx * U, by * U, 17 * U, 10 * U, CREAM);
+      g->fillEllipse(ui::P(bx), ui::P(by), ui::P(17), ui::P(10), CREAM);
       spark(bx, by, 6 + lroundf(1.2f * wave(now, 900)), now / 900.0f, CLAY);
       break;
     }
@@ -542,7 +543,7 @@ void Creature::draw(uint32_t now) {
       break;
     }
     case Mood::Web: {
-      int gx = 101 * U, gy = 24 * U, r = 14 * U;
+      int gx = ui::P(101), gy = ui::P(24), r = ui::P(14);
       g->fillCircle(gx, gy, r + 4, INK);
       g->fillCircle(gx, gy, r, BLUE);
       for (int i = 0; i < 3; i++) {  // meridians sweeping round
