@@ -9,7 +9,22 @@ of a desk pet that mirrors Claude Code. This is separate code and artwork.
 
 Unofficial hobby project, not affiliated with or endorsed by Anthropic. Claude and Clawd are theirs.
 
-## Set up
+## Set up on Windows
+
+You need a 3.5" touchscreen board, model ESP32-3248S035C, and a USB cable that carries data.
+
+1. Open `TokenChonk-Setup-<version>.exe`. The app is not signed, so Windows may say it protected your PC:
+   choose **More info**, then **Run anyway**, if you trust where you got it.
+2. Plug in the board and follow the setup page. It puts Clawd on the board (replacing what was there),
+   connects Claude Code, and can put the board on your WiFi.
+
+Everything is included and nothing needs administrator rights. To update, open a newer installer; if the
+board needs an update too, the control panel says so. Removing TokenChonk in Windows Settings also takes
+its hooks out of Claude. Your TokenChonk settings stay in `.clawd-cyd` in your user folder.
+
+`dist/` is where `python installer/build.py` puts the installer (needs PlatformIO and Inno Setup 6).
+
+## Set up from source, or on Linux
 
 1. **Flash the board** (needs [PlatformIO](https://platformio.org/install/cli)), with it on USB:
    `pio run -d firmware -t upload`

@@ -1,5 +1,6 @@
 """clawd: command line for the CYD desk buddy."""
 import argparse
+import ctypes
 import getpass
 import json
 import os
@@ -103,11 +104,20 @@ def with_ours(hooks: dict) -> dict:
     return out
 
 
+def plain_path(exe: Path) -> str:
+    """Without spaces if Windows has a short name for it: quoting differs between the shells that may run this."""
+    if sys.platform == "win32" and " " in str(exe):
+        buf = ctypes.create_unicode_buffer(1024)
+        if ctypes.windll.kernel32.GetShortPathNameW(str(exe), buf, 1024):
+            return Path(buf.value).as_posix()
+    return exe.as_posix()
+
+
 def status_line() -> dict:
     exe = Path(sys.executable)
     if exe.name.lower() == "pythonw.exe":  # the background process; that one cannot print
         exe = exe.with_name("python.exe")
-    exe = exe.as_posix()
+    exe = plain_path(exe)
     return {"type": "command", "command": (f'"{exe}"' if " " in exe else exe) + " -m clawd_cyd statusline"}
 
 
@@ -149,8 +159,7 @@ def cmd_install(a):
 
 def cmd_uninstall(a):
     edit_settings(without_ours, False)
-    if running():
-        call("/stop", {})
+    stop()
     print("Hooks removed and background process stopped.")
 
 
@@ -375,10 +384,40 @@ def cmd_start(a):
     print("Running.")
 
 
+def stop():
+    """Asks it to finish, and waits until its files are free."""
+    if not running():
+        return
+    pid = call("/status").get("pid")
+    k = ctypes.windll.kernel32 if sys.platform == "win32" else None
+    if k:
+        k.OpenProcess.restype, k.WaitForSingleObject.argtypes = ctypes.c_void_p, (ctypes.c_void_p, ctypes.c_uint32)
+        k.CloseHandle.argtypes = (ctypes.c_void_p,)
+    handle = k.OpenProcess(0x100000, False, pid) if k and pid else None  # SYNCHRONIZE
+    call("/stop", {})
+    if handle:
+        k.WaitForSingleObject(handle, 30_000)
+        k.CloseHandle(handle)
+    end = time.time() + 30
+    while running() and time.time() < end:
+        time.sleep(0.2)
+
+
 def cmd_stop(a):
-    if running():
-        call("/stop", {})
+    stop()
     print("Stopped.")
+
+
+def cmd_refresh(a):
+    """After an install or update: point existing hooks at this copy and run it."""
+    stop()
+    try:
+        hooks = json.loads(SETTINGS.read_text("utf-8-sig")).get("hooks") or {}
+        if without_ours(hooks) != hooks:
+            edit_settings(with_ours, True)
+    except (OSError, ValueError, AttributeError):
+        pass
+    need_daemon()
 
 
 def cmd_daemon(a):
@@ -423,8 +462,14 @@ def main(argv=None):
                                                                help="put an icon on the desktop (Linux: in the app menu)")
     add("start", cmd_start, "start the background process")
     add("stop", cmd_stop, "stop the background process")
+    add("refresh", cmd_refresh)
     add("daemon", cmd_daemon).add_argument("--foreground", action="store_true")
     add("session-start", cmd_session_start)
     add("statusline", cmd_statusline)
     a = p.parse_args(argv)
-    a.fn(a)
+    try:
+        a.fn(a)
+    except SystemExit as e:
+        if sys.platform == "win32" and sys.stderr is None and a.cmd == "gui":  # opened from an icon: nowhere to print
+            ctypes.windll.user32.MessageBoxW(None, str(e), "TokenChonk", 0x30)
+        raise

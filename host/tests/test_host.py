@@ -3,10 +3,12 @@ import hashlib
 import hmac
 import base64
 import json
+import socket
+import sys
 
 import pytest
 
-from clawd_cyd import cli, config, context, daemon, links, outside, prompts, secure, sessions, stats
+from clawd_cyd import cli, config, context, daemon, flash, links, outside, prompts, secure, sessions, stats
 from clawd_cyd.sessions import Tracker
 
 
@@ -475,3 +477,80 @@ def test_reply_that_ends_with_a_question(clock):
     for text in ("Why? Because it was full.", "", None):
         t.handle(ev("Stop", last_assistant_message=text))
         assert t.moods()["a"] == "done"
+
+
+def test_setup_and_flashing(tmp_path, monkeypatch):
+    """Drives the setup page's requests with a stand-in for esptool."""
+    monkeypatch.setattr(config, "HOME", tmp_path)
+    monkeypatch.setattr(config, "CONFIG", tmp_path / "config.json")
+    monkeypatch.setattr(links, "usb_candidates", lambda cfg: [])
+    tool = tmp_path / "tool.py"
+    calls = tmp_path / "calls"
+    tool.write_text(
+        "import sys, time\n"
+        f"open({str(calls)!r}, 'a').write(sys.argv[2] + ' ')\n"
+        "if sys.argv[1] == 'busy': sys.exit(\"could not open port 'COM9': PermissionError(13)\")\n"
+        "print('Writing at 0x00001000... (100 %)', flush=True); time.sleep(.3)\n"
+        "print('Writing at 0x00010000... (40 %)', flush=True); time.sleep(1)\n"
+        "sys.exit(sys.argv[1] == 'flaky' and sys.argv[2] == '460800')\n")
+    how = ["ok"]
+    monkeypatch.setattr(flash, "command", lambda port, baud: [sys.executable, str(tool), how[0], str(baud)])
+    monkeypatch.setattr(flash, "version", lambda: "9.9.9")
+    monkeypatch.setattr(flash, "ports", lambda: [{"port": "COM9", "name": "USB"}])
+
+    async def go():
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        cfg = config.load()
+        assert cfg["setup"] is False
+        cfg["link"] = "usb"
+        d = daemon.Daemon(cfg, port)
+        task = asyncio.create_task(d.run())
+        await asyncio.sleep(0.2)
+        mine = f"X-Clawd: {d.token}\r\n"
+
+        async def ui(method, path, body=None):
+            st, raw = await http(port, method, "/ui" + path, body, mine)
+            return st, json.loads(raw or b"{}")
+
+        async def finished():
+            pct = set()
+            for _ in range(200):
+                f = (await ui("GET", "/setup"))[1]["flash"]
+                pct.add(f["pct"])
+                if not f["on"]:
+                    return f, pct
+                await asyncio.sleep(0.05)
+            raise AssertionError("still flashing")
+
+        assert (await http(port, "POST", "/ui/flash", {"port": "COM9"}))[0] == 403  # not from our page
+        assert not calls.exists()
+        assert (await ui("POST", "/flash", {"port": "COM1"}))[0] == 400  # not a board
+        assert (await ui("POST", "/flash", {"port": "COM9"}))[0] == 200
+        assert (await ui("POST", "/flash", {"port": "COM9"}))[0] == 409
+        f, pct = await finished()
+        assert f == {"on": False, "pct": 100, "error": ""} and 40 in pct
+        assert calls.read_text() == "460800 "
+        how[0] = "flaky"  # a bad cable: tried again, slower
+        await ui("POST", "/flash", {"port": "COM9"})
+        assert (await finished())[0]["error"] == "" and calls.read_text().endswith("460800 115200 ")
+        how[0] = "busy"
+        await ui("POST", "/flash", {"port": "COM9"})
+        assert "another program" in (await finished())[0]["error"]
+        assert (await ui("POST", "/setup", {"done": True}))[0] == 200 and config.load()["setup"] is True
+        how[0] = "ok"  # quitting waits for the board to be finished
+        await ui("POST", "/flash", {"port": "COM9"})
+        await asyncio.sleep(0.3)
+        await http(port, "POST", "/stop", {})
+        await asyncio.wait_for(task, 15)
+        assert d.flash == {"on": False, "pct": 100, "error": ""}
+
+    asyncio.run(go())
+
+
+def test_older_installs_skip_setup(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "HOME", tmp_path)
+    monkeypatch.setattr(config, "CONFIG", tmp_path / "config.json")
+    (tmp_path / "config.json").write_text(json.dumps({"key": "k", "device_id": "64B2"}))
+    assert config.load()["setup"] is True

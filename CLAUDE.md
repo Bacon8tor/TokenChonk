@@ -8,7 +8,7 @@ is what the code does not tell you.
 
 ## State (25 Dec 2026)
 
-- Firmware 1.2.0 and host 1.2.0. All planned features are built.
+- Firmware 1.2.0 and host 1.3.0. All planned features are built.
 - Confirmed on the real board: USB, Bluetooth, touch, the drawing.
 - Not yet tried for real: a genuine Claude permission prompt answered from the screen, the speaker,
   a live Home Assistant, WiFi on a real network, the resistive 3248S035R, Linux with the board attached.
@@ -23,6 +23,10 @@ is what the code does not tell you.
   `stats.py`, `outside.py` (weather, Home Assistant), `cli.py`, `panel.html` (control panel, no build step).
 - The panel talks to `/ui/*`, which needs the per-run token in the page and our own Origin. Every other
   path refuses any Origin. Never return `ha_token` or `key`, and never let the panel answer permission prompts.
+- `flash.py` writes the bundled firmware with esptool, only in installer builds: `clawd_cyd/firmware/` does not
+  exist in the source, so a source install says it has none. The setup page is in `panel.html` too.
+- `installer/`: `build.py` makes `dist/TokenChonk-Setup-*.exe` from Python's embeddable package and Inno Setup.
+  esptool is GPL, so keep it a separate program (`python -m esptool`), never imported.
 - `secure.py` and `secure.cpp` must match byte for byte.
 
 ## Working on it
@@ -33,6 +37,9 @@ is what the code does not tell you.
 - `cyd35-test` accepts fake touches for automated page tests. Always flash `cyd35` afterwards.
 - Pairing is per computer: a new computer has its own key and must connect by USB once, which
   replaces the previous computer's key on the board.
+
+- Test an installer with `USERPROFILE` set to an empty folder and `/VERYSILENT /DIR=...`, after `clawd stop`.
+  Otherwise it takes over the real hooks and settings.
 
 ## Traps
 

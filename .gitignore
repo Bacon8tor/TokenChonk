@@ -9,3 +9,4 @@ clawd.cmd
 
 # may hold WiFi details
 *.bin
+dist/

@@ -30,6 +30,7 @@ DEFAULTS = {
     "ha_url": "",
     "ha_token": "",
     "ha_buttons": [],
+    "setup": False,  # the setup page was finished or skipped
     "ha_alert": "",  # light that flashes when Claude needs you
 }
 
@@ -45,8 +46,9 @@ def quiet(span: str, hour: int) -> bool:
 def load() -> dict:
     cfg = dict(DEFAULTS)
     try:
-        cfg.update(json.loads(CONFIG.read_text("utf-8")))
-    except (OSError, ValueError):
+        saved = json.loads(CONFIG.read_text("utf-8"))
+        cfg.update({"setup": bool(saved.get("device_id")), **saved})  # already in use before there was a setup page
+    except (OSError, ValueError, AttributeError):
         pass
     if not cfg["key"]:
         cfg["key"] = secrets.token_hex(16)

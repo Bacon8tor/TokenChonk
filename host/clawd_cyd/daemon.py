@@ -4,11 +4,13 @@ import json
 import logging
 import hmac
 import logging.handlers
+import os
 import secrets
+import shutil
 import time
 from pathlib import Path
 
-from . import __version__, config, demo, links, outside, prompts, secure, stats
+from . import __version__, config, demo, flash, links, outside, prompts, secure, stats
 from .sessions import WORKING, Tracker
 
 log = logging.getLogger("clawd")
@@ -55,6 +57,12 @@ class Daemon:
         self.relink = False
         self.override: dict | None = None  # demo frames
         self.lock = asyncio.Lock()
+        self.flash = {"on": False, "pct": 0, "error": ""}
+        self.flash_job: asyncio.Task | None = None
+        self.parked = asyncio.Event()  # the serial port is free for flashing
+        self.usb_error = ""  # why the cable did not work, known before WiFi and Bluetooth are tried
+        self.ports: list = []
+        self.driver = (-1e9, "")
 
     # ---- local HTTP -------------------------------------------------------
     async def serve(self, reader, writer):
@@ -128,9 +136,16 @@ class Daemon:
                          "unlocks": stats.UNLOCKS, "ha": {"url": c["ha_url"], "on": bool(c["ha_token"]), "buttons": c["ha_buttons"],
                                                           "alert": c["ha_alert"]},
                          "set": {k: c[k] for k in ("approve", "sound", "volume", "quiet", "dim", "bright", "outfit", "clock24")},
-                         "unit": c["place"].get("unit", "")}
+                         "unit": c["place"].get("unit", ""), "setup": c["setup"]}
+        if method == "GET" and path == "/setup":
+            return 200, await self.setup_state()
         if method != "POST":
             return 404, {"error": "not found"}
+        if path == "/setup":
+            self.change({"setup": bool(body.get("done"))})
+            return 200, {"ok": True}
+        if path == "/flash":
+            return self.start_flash(body)
         if path == "/config":
             if any(k.startswith("ha_") or k == "place" for k in body):  # these have their own, checked, ways in
                 return 400, {"error": "unknown setting"}
@@ -166,6 +181,49 @@ class Daemon:
         if path == "/ha":
             return await self.panel_ha(body)
         return 404, {"error": "not found"}
+
+    async def setup_state(self) -> dict:
+        ports = await asyncio.to_thread(flash.ports)
+        if ports != self.ports and not self.link:  # something was plugged in or out: look again now
+            self.ports, self.usb_error = ports, ""
+            self.wake.set()
+        now = time.monotonic()
+        if not ports and not self.link and now - self.driver[0] > 15:
+            self.driver = (now, self.driver[1])
+            self.driver = (now, await asyncio.to_thread(flash.missing_driver))
+        return {"ports": ports, "port": getattr(self.link, "port", ""), "driver": "" if ports else self.driver[1], "usb_error": self.usb_error,
+                "fw": await asyncio.to_thread(flash.version), "flash": self.flash,
+                "claude": bool(shutil.which("claude")) or (Path.home() / ".claude").exists()}
+
+    def start_flash(self, body):
+        port = body.get("port")
+        if not flash.version():
+            return 400, {"error": "this copy has no firmware in it; use the Windows installer, or see the README"}
+        if port not in [p["port"] for p in flash.ports()]:
+            return 400, {"error": "that board is no longer plugged in"}
+        if self.flash["on"]:
+            return 409, {"error": "already writing to the board"}
+        self.flash = {"on": True, "pct": 0, "error": ""}
+        self.parked.clear()
+        self.wake.set()
+        self.flash_job = asyncio.create_task(self.flash_board(port))
+        return 200, {"ok": True}
+
+    async def flash_board(self, port):
+        error = ""
+        try:
+            await asyncio.wait_for(self.parked.wait(), 60)
+            log.info("writing firmware %s to %s", flash.version(), port)
+            await flash.write(port, lambda pct: self.flash.update(pct=pct))
+            log.info("firmware written")
+        except (flash.FlashError, OSError) as e:
+            error = str(e)
+        except asyncio.TimeoutError:
+            error = "the board is busy; try again"
+        finally:
+            self.usb_error = ""
+            self.flash = {"on": False, "pct": 0 if error else 100, "error": error}
+            self.wake.set()
 
     async def panel_ha(self, body):
         """setup: address and token. save: chosen buttons and alert light. Always answers with what can be chosen."""
@@ -354,7 +412,7 @@ class Daemon:
             self.wake.set()
             return 200, {"ok": True}
         if method == "GET" and path == "/status":
-            return 200, {"version": __version__, "link": self.link.name if self.link else None, "mode": self.cfg["link"],
+            return 200, {"version": __version__, "pid": os.getpid(), "link": self.link.name if self.link else None, "mode": self.cfg["link"],
                          "error": self.error, "board": self.link.hello if self.link else {}, "state": self.tracker.snapshot(),
                          "extras": self.info(), "sessions": self.tracker.listing(), "approve": self.cfg["approve"],
                          "place": self.cfg["place"].get("name", ""), "outfit": self.cfg["outfit"]}
@@ -414,11 +472,13 @@ class Daemon:
                 link = await links.OPENERS[kind](self.cfg)
             except links.LinkError as e:
                 errors.append(f"{kind}: {e}")
+                if kind == "usb":
+                    self.usb_error = str(e)
                 continue
             if self.cfg != before:
                 config.save(self.cfg)
             log.info("connected over %s: %s", kind, link.hello)
-            self.error = ""
+            self.error = self.usb_error = ""
             return link
         msg = "; ".join(errors)
         if msg != self.error:
@@ -443,7 +503,7 @@ class Daemon:
     async def drive(self):
         loop = asyncio.get_running_loop()
         backoff, last, last_sent, usb_check, ticked = 2, None, 0.0, loop.time(), loop.time()
-        while not self.stop.is_set():
+        while not self.stop.is_set() or self.flash["on"]:
             now = loop.time()
             self.tick(min(now - ticked, 5))
             if now // 30 != ticked // 30:
@@ -453,6 +513,14 @@ class Daemon:
                 await self.link.close()
                 self.link = None
             self.relink = False
+            if self.flash["on"]:
+                if self.link:
+                    await self.link.close()
+                    self.link = None
+                self.parked.set()
+                backoff = 2
+                await self.pause(1)
+                continue
             if not self.link:
                 self.link = await self.connect()
                 last = None
@@ -517,6 +585,8 @@ class Daemon:
         stopper = asyncio.create_task(self.stop.wait())
         weather = asyncio.create_task(self.watch_weather())
         await asyncio.wait({task, stopper}, return_when=asyncio.FIRST_COMPLETED)
+        if self.flash_job and not self.flash_job.done():  # never leave a board half written
+            await asyncio.wait({self.flash_job}, timeout=300)
         self.stop.set()
         self.wake.set()
         server.close()

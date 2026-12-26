@@ -47,12 +47,47 @@ label.f{display:block;margin-top:10px}label.f span{display:block;font-size:13px;
 .good{color:var(--ok)}.poor{color:var(--warn)}.err{color:var(--bad)}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:8px;max-width:90vw;opacity:0;pointer-events:none;transition:opacity .2s}
 #toast.on{opacity:1}
+#setup{grid-template-columns:minmax(0,1fr);max-width:620px}
+.step{display:grid;grid-template-columns:34px minmax(0,1fr);gap:0 14px}.step>*{grid-column:2}
+.step>.n{grid-column:1;grid-row:1/9;width:34px;height:34px;border-radius:50%;border:2px solid var(--soft);color:var(--soft);display:grid;place-items:center;font-weight:700}
+.step.now>.n{background:var(--act);border-color:var(--act);color:var(--onact)}.step.did>.n{border-color:var(--ok);color:var(--ok)}
+.step h2{margin:5px 0 4px}.check{display:flex;gap:10px;align-items:flex-start;margin:10px 0 2px}.check input{width:18px;height:18px;margin:2px 0 0;flex:none;accent-color:var(--clay)}
 [hidden]{display:none!important}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
-<main>
+<main id="setup" hidden>
+<header><h1>Set up TokenChonk</h1><p class="soft">Clawd lives on a small screen, acts out what Claude Code is doing, and gets fatter as Claude's memory fills up.</p></header>
+
+<section class="card step" id="s1"><span class="n" aria-hidden="true">1</span><h2>Plug in the board</h2>
+  <p id="t1" role="status">Looking for it...</p>
+  <div id="help1" hidden><p class="soft small">Connect it to this computer with a USB cable. If nothing happens, try another cable: many only charge. Then try another USB port.</p>
+  <p id="driver" class="poor" hidden>Windows sees the board but has no driver for it. <a id="driverurl" target="_blank" rel="noreferrer" style="color:inherit">Get the driver</a> from its maker, install it, then plug the board in again.</p></div></section>
+
+<section class="card step" id="s2"><span class="n" aria-hidden="true">2</span><h2>Put Clawd on it</h2>
+  <p id="t2" role="status"></p>
+  <div id="flashbox" hidden>
+    <label class="f" id="portbox"><span>Which one is the board?</span><select id="port"></select></label>
+    <label class="check"><input type="checkbox" id="mine"><span>This is a 3.5" touchscreen board, model ESP32-3248S035C, and everything on it can be replaced.</span></label>
+    <div class="btns"><button class="main" id="flash" disabled>Put Clawd on the board</button></div></div>
+  <div id="flashing" hidden><div class="bar" role="progressbar" aria-label="Writing to the board" aria-valuemin="0" aria-valuemax="100" id="flashpb"><i id="flashbar" style="background:var(--clay);transition:width .3s"></i></div></div></section>
+
+<section class="card step" id="s3"><span class="n" aria-hidden="true">3</span><h2>Connect Claude Code</h2>
+  <p id="t3" role="status"></p><p id="noclaude" class="poor small" hidden>Claude Code was not found on this computer. You can connect now and install it later.</p>
+  <div class="btns"><button class="main" id="hookgo">Connect</button></div></section>
+
+<section class="card step" id="s4"><span class="n" aria-hidden="true">4</span><h2>Go wireless (optional)</h2>
+  <p id="t4">Bluetooth already works: unplug the board and power it from anything near this computer. For more range, put it on your WiFi.</p>
+  <form id="wifiform2"><label class="f"><span>WiFi name (2.4 GHz)</span><input id="ssid2" type="text" autocomplete="off" maxlength="32"></label>
+  <label class="f"><span>WiFi password</span><input id="pass2" type="password" autocomplete="off" maxlength="63"></label>
+  <div class="btns"><button id="wifigo2">Put board on WiFi</button></div>
+  <p id="wifinote2" class="soft small" role="status">Sent over the USB cable and stored on the board.</p></form></section>
+
+<div class="btns"><button class="main" id="finish">Finish</button><button id="demo2">Play demo on the board</button></div>
+</main>
+
+<main id="panel" hidden>
 <header class="wide row" style="border:0;padding:0"><h1>TokenChonk</h1><span id="link" class="pill" role="status">Connecting</span></header>
 
 <section class="card wide" id="hero">
@@ -90,6 +125,7 @@ label.f{display:block;margin-top:10px}label.f span{display:block;font-size:13px;
 <section class="card"><h2>Connection</h2>
   <p id="board" class="soft"></p><p id="problem" class="err"></p>
   <div class="row"><label for="mode">Connect by</label><select id="mode"><option value="auto">Automatic</option><option value="usb">USB</option><option value="wifi">WiFi</option><option value="ble">Bluetooth</option></select></div>
+  <div class="row"><span id="fwnote"></span><button id="again">Set up a board</button></div>
   <form id="wifiform"><label class="f"><span>WiFi name (2.4 GHz)</span><input id="ssid" type="text" autocomplete="off" maxlength="32"></label>
   <label class="f"><span>WiFi password</span><input id="pass" type="password" autocomplete="off" maxlength="63"></label>
   <div class="btns"><button class="main" id="wifigo">Put board on WiFi</button><button type="button" id="wifioff">Turn WiFi off</button></div>
@@ -118,7 +154,7 @@ label.f{display:block;margin-top:10px}label.f span{display:block;font-size:13px;
 <script nonce="%NONCE%">
 "use strict";
 const $ = id => document.getElementById(id), TOKEN = "%TOKEN%";
-let S = null, lost = 0, busyUntil = {};
+let S = null, P = null, redo = false, lost = 0, busyUntil = {};
 
 async function api(path, body) {
   const r = await fetch("/ui" + path, {method: body ? "POST" : "GET", headers: {"X-Clawd": TOKEN}, body: body && JSON.stringify(body)});
@@ -184,6 +220,9 @@ function show() {
   if (c.quiet) { const [a, b] = c.quiet.split("-"); put("qa", +a); put("qb", +b); }
   const b = S.board;
   $("board").textContent = b.id ? "Clawd-" + b.id + ", firmware " + b.fw + (/^\d/.test(b.wifi || "") ? ", WiFi " + b.wifi : "") : "Plug the board in by USB to pair it.";
+  const upd = P.fw && b.fw && older(b.fw, P.fw);
+  $("fwnote").textContent = upd ? "Clawd " + P.fw + " is ready for this board" : "New board, or trouble with this one?";
+  $("again").textContent = upd ? "Update" : "Set up a board";
   $("problem").textContent = S.link ? "" : S.error;
   $("wifigo").disabled = $("wifioff").disabled = S.link !== "usb";
   $("wx").textContent = S.place ? S.place + (x.tp ? ": " + x.tp.replace(/([CF])$/, "\u00b0$1") : "") : "Off. Give a town to see its weather behind Clawd.";
@@ -193,9 +232,63 @@ function show() {
 }
 
 async function poll() {
-  try { S = await api("/state"); lost = 0; show(); }
+  try {
+    S = await api("/state"); lost = 0;
+    const setup = redo || !S.setup;
+    if (setup || !P) P = await api("/setup");
+    $("setup").hidden = !setup; $("panel").hidden = setup;
+    show(); if (setup) showSetup();
+  }
   catch (e) { if (++lost > 1) { $("link").textContent = "Background program not running"; $("link").className = "pill err"; } }
 }
+const older = (a, b) => { const [x, y] = [a, b].map(v => v.split(".").map(Number)); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false; };
+
+function showSetup() {
+  const f = P.flash, fw = S.link ? S.board.fw || "" : "", old = fw && P.fw && older(fw, P.fw), busy = /denied|PermissionError/i.test(P.usb_error);
+  const found = !!S.link || P.ports.length > 0 || f.on, ready = !!fw && !old && !f.on;
+  let two = "", ask = false, bad = false;
+  if (f.on) two = f.pct ? "Writing, " + f.pct + "%. Keep the cable plugged in." : "Getting ready. Keep the cable plugged in.";
+  else if (ready) two = "Clawd " + fw + " is on it.";
+  else if (!found) two = "Waiting for the board.";
+  else if (f.error) { two = f.error[0].toUpperCase() + f.error.slice(1) + "."; ask = bad = true; }
+  else if (old) { two = "It has version " + fw + ". Version " + P.fw + " is ready" + (P.port ? "." : ": plug it in by USB to update."); ask = !!P.port; }
+  else if (busy) { two = "Another program is using the board. Close it (Arduino, a serial monitor) and wait a moment."; bad = true; }
+  else if (!P.usb_error) two = "Checking what is on the board...";
+  else if (!P.fw) { two = "Clawd is not on this board, and this copy of the program has none to put there. See the README."; bad = true; }
+  else if (f.pct === 100) { two = "Clawd was written, but the board does not answer. Unplug it and plug it back in, or write it again."; ask = bad = true; }
+  else { two = "Clawd is not on this board yet. It takes about a minute."; ask = true; }
+  if (ask && !P.fw) ask = false;
+  $("t1").textContent = found ? (S.link ? "Found Clawd-" + S.board.id + "." : "Found a board" + (P.ports[0] ? " on " + P.ports.map(p => p.port).join(", ") : "") + ".") : "No board found yet.";
+  $("help1").hidden = found; $("driver").hidden = !P.driver; if (P.driver) $("driverurl").href = P.driver;
+  $("t2").textContent = two; $("t2").className = bad ? "err" : "";
+  $("flashbox").hidden = !ask; $("flashing").hidden = !f.on;
+  $("flashbar").style.width = f.pct + "%"; $("flashpb").setAttribute("aria-valuenow", f.pct);
+  const key = JSON.stringify([P.ports, P.port]);
+  if ($("port").dataset.key !== key) {
+    $("port").dataset.key = key;
+    $("port").replaceChildren(...P.ports.map(p => { const o = el("option", p.name.includes(p.port) ? p.name : p.name + " (" + p.port + ")"); o.value = p.port; return o; }));
+    if (P.port) $("port").value = P.port;
+    $("mine").checked = false;  // a different board needs a new yes
+  }
+  $("portbox").hidden = P.ports.length < 2;
+  $("flash").disabled = !$("mine").checked;
+  $("flash").textContent = f.error || f.pct === 100 ? "Try again" : old ? "Update the board" : "Put Clawd on the board";
+  $("t3").textContent = S.hooked ? "Connected. Claude sessions you start from now on show up on the screen." : "This lets Clawd see what Claude is doing. It adds a few lines to Claude's settings and keeps a copy of the original.";
+  $("noclaude").hidden = P.claude; $("hookgo").hidden = S.hooked;
+  const wifi = /^\d/.test(S.board.wifi || "");
+  $("wifigo2").disabled = S.link !== "usb"; $("demo2").hidden = !ready; $("demo2").textContent = S.demo ? "Stop demo" : "Play demo on the board";
+  const did = [found, ready, S.hooked, wifi], now = did.slice(0, 3).indexOf(false);
+  did.forEach((d, i) => { const e = $("s" + (i + 1)); e.className = "card step" + (d ? " did" : i === now ? " now" : ""); e.firstElementChild.textContent = d ? "\u2713" : i + 1; });
+  $("finish").textContent = now < 0 ? "Finish" : "Skip for now"; $("finish").className = now < 0 ? "main" : "";
+  $("finish").disabled = f.on;
+}
+$("mine").onchange = () => { $("flash").disabled = !$("mine").checked; };
+$("flash").onclick = () => { $("flash").disabled = true; run("/flash", {port: $("port").value}); };
+$("hookgo").onclick = () => run("/hooks", {on: true});
+$("finish").onclick = async () => { redo = false; await run("/setup", {done: true}); scrollTo(0, 0); };
+$("again").onclick = async () => { redo = true; await poll(); scrollTo(0, 0); };
+$("demo2").onclick = () => run("/demo", {go: 1});
+
 setInterval(() => { if (!document.hidden) poll(); }, 1500);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 
@@ -219,12 +312,12 @@ $("flip").onclick = () => run("/board", {t: "flip"});
 $("demo").onclick = () => run("/demo", {go: 1});
 $("auto").onclick = () => run("/view", {id: ""});
 
-$("wifiform").onsubmit = async e => {
+for (const n of ["", "2"]) $("wifiform" + n).onsubmit = async e => {
   e.preventDefault();
-  const ssid = $("ssid").value.trim(), note = $("wifinote");
+  const ssid = $("ssid" + n).value.trim(), note = $("wifinote" + n);
   if (!ssid) return toast("Give the WiFi name");
-  if (!await run("/board", {t: "wifi", ssid, pass: $("pass").value})) return;
-  $("pass").value = "";
+  if (!await run("/board", {t: "wifi", ssid, pass: $("pass" + n).value})) return;
+  $("pass" + n).value = "";
   for (let i = 0; i < 20; i++) {
     note.textContent = "Connecting...";
     await new Promise(r => setTimeout(r, 1000));
