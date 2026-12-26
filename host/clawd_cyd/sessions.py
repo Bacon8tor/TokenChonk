@@ -59,6 +59,7 @@ def describe(tool: str, inp: dict) -> tuple[str, str, str]:
 class Session:
     id: str
     project: str = "Claude"
+    named: bool = False
     mood: str = "idle"
     label: str = "Ready"
     detail: str = ""
@@ -97,8 +98,10 @@ class Tracker:
             return
         s = self.sessions.setdefault(sid, Session(sid))
         s.seen = self.clock()
-        s.project = basename(e.get("cwd")) or s.project
         s.transcript = e.get("transcript_path") or s.transcript
+        if not s.named:
+            s.project = basename(context.first_folder(s.transcript) if s.transcript else "") or basename(e.get("cwd")) or s.project
+            s.named = s.project != "Claude"
         sub = e.get("agent_id")
         if not sub:
             s.model = e.get("model") or s.model

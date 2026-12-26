@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TokenChonk</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23D97757' d='M3 3h10v2h2v3h-2v3h-1v2h-2v-2H6v2H4v-2H3V8H1V5h2z'/%3E%3Cpath d='M5 5h1v2H5zM10 5h1v2h-1z'/%3E%3C/svg%3E">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f5f0e6,#1b1917);--card:light-dark(#fffdf8,#272421);--ink:light-dark(#2b2622,#f2ebdf);
+--soft:light-dark(#6d645b,#aba297);--line:light-dark(#e2d9ca,#3b3632);--clay:#d97757;--act:light-dark(#a9492b,#e58d6e);--onact:light-dark(#fff,#241510);
+--ok:light-dark(#3a7d2c,#86cc72);--warn:light-dark(#8f6200,#f2c14e);--bad:light-dark(#b3261e,#f28b82)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,"Segoe UI",sans-serif}
+main{max-width:1060px;margin:auto;padding:20px;display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.wide{grid-column:1/-1}
+@media(max-width:760px){main{grid-template-columns:minmax(0,1fr);padding:12px}.wide{grid-column:auto}#hero{flex-direction:column}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 10px}
+p{margin:4px 0}.soft{color:var(--soft)}.small{font-size:13px}
+#hero{display:flex;gap:20px;align-items:center}
+#pet{width:min(420px,100%);aspect-ratio:2/1;border-radius:10px;image-rendering:pixelated;flex:none}
+#now{flex:1;min-width:0;width:100%}#label{font-size:24px;font-weight:700;color:var(--act)}
+.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:4px 0 2px}
+.bar i{display:block;height:100%;width:0;border-radius:5px;background:var(--ok)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid var(--line);min-height:52px}
+.row:first-of-type{border-top:0}.row>:first-child{min-width:0}.row>:last-child{flex:none}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+button,select,input{font:inherit;color:inherit}
+button{background:none;border:1px solid var(--soft);border-radius:8px;padding:7px 14px;cursor:pointer}
+button:hover{border-color:var(--act);color:var(--act)}
+button.main{background:var(--act);border-color:var(--act);color:var(--onact);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+select,input:not([type=checkbox],[type=range]){background:var(--bg);border:1px solid var(--soft);border-radius:8px;padding:7px 10px}
+input[type=text],input[type=password],input[type=url]{width:100%}
+:focus-visible{outline:3px solid var(--act);outline-offset:2px}
+input[type=range]{accent-color:var(--clay);width:150px}
+.sw{appearance:none;width:44px;height:26px;border-radius:13px;background:var(--soft);position:relative;cursor:pointer;margin:0;transition:background .15s}
+.sw::after{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;border-radius:50%;background:#fff;transition:left .15s}
+.sw:checked{background:var(--ok)}.sw:checked::after{left:21px}
+.sess{display:flex;width:100%;gap:12px;align-items:center;text-align:left;margin-top:8px}
+.sess b{flex:1;min-width:0}.sess[aria-pressed=true]{border-color:var(--act);border-width:2px;padding:6px 13px}
+label.f{display:block;margin-top:10px}label.f span{display:block;font-size:13px;color:var(--soft);margin-bottom:3px}
+#ents{max-height:220px;overflow:auto;margin:10px 0;border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+#ents label{display:flex;gap:8px;padding:5px 0;align-items:center}
+.pill{display:inline-block;border-radius:20px;padding:3px 12px;border:1px solid;font-size:13px;font-weight:600}
+.good{color:var(--ok)}.poor{color:var(--warn)}.err{color:var(--bad)}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:8px;max-width:90vw;opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.on{opacity:1}
+[hidden]{display:none!important}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<header class="wide row" style="border:0;padding:0"><h1>TokenChonk</h1><span id="link" class="pill" role="status">Connecting</span></header>
+
+<section class="card wide" id="hero">
+  <canvas id="pet" width="120" height="60" role="img" aria-label="Clawd"></canvas>
+  <div id="now">
+    <div id="project" class="soft cut"></div><div id="label" class="cut"></div><div id="detail" class="soft cut"></div>
+    <div class="bar" style="margin-top:12px"><i id="ctxbar"></i></div>
+    <div id="ctx"></div>
+    <p id="today" class="soft small"></p>
+    <div class="btns"><button id="poke">Poke him</button><button id="flip">Rotate screen</button><button id="demo">Play demo</button></div>
+  </div>
+</section>
+
+<section class="card"><h2>Claude sessions</h2><p id="nosess" class="soft">None open. Start Claude Code and it shows up here.</p>
+  <div id="sessions"></div><div class="btns"><button id="auto" hidden>Pick for me</button></div></section>
+
+<section class="card"><h2>Level and limits</h2>
+  <div id="lv"></div><div class="bar"><i id="lvbar" style="background:var(--clay)"></i></div>
+  <div class="row" style="border:0"><label for="outfit">Hat</label><select id="outfit"></select></div>
+  <div id="limits"><div id="l5"></div><div class="bar"><i id="l5bar"></i></div><div id="l7"></div><div class="bar"><i id="l7bar"></i></div></div>
+  <p id="nolimits" class="soft small">Plan limits show up after you use Claude Code in a terminal.</p></section>
+
+<section class="card"><h2>Screen</h2>
+  <div class="row"><label for="approve">Approve from the screen<div class="soft small">Shows Allow and Deny when Claude asks permission</div></label><input id="approve" class="sw" type="checkbox" role="switch"></div>
+  <div class="row"><label for="bright">Brightness</label><input id="bright" type="range" min="5" max="255"></div>
+  <div class="row"><label for="dim">Dim at night</label><input id="dim" class="sw" type="checkbox" role="switch"></div>
+  <div class="row"><label for="clock24">24-hour clock</label><input id="clock24" class="sw" type="checkbox" role="switch"></div></section>
+
+<section class="card"><h2>Sound</h2>
+  <div class="row"><label for="sound">Sounds<div class="soft small">Needs a speaker on the board's connector</div></label><input id="sound" class="sw" type="checkbox" role="switch"></div>
+  <div class="row"><label for="volume">Volume</label><select id="volume"><option value="1">Low</option><option value="2">Medium</option><option value="3">High</option></select></div>
+  <div class="row"><label for="quiet">Quiet hours</label><input id="quiet" class="sw" type="checkbox" role="switch"></div>
+  <div class="row" id="hours"><span class="soft">From, until</span><span><select id="qa" aria-label="Quiet from"></select> <select id="qb" aria-label="Quiet until"></select></span></div></section>
+
+<section class="card"><h2>Connection</h2>
+  <p id="board" class="soft"></p><p id="problem" class="err"></p>
+  <div class="row"><label for="mode">Connect by</label><select id="mode"><option value="auto">Automatic</option><option value="usb">USB</option><option value="wifi">WiFi</option><option value="ble">Bluetooth</option></select></div>
+  <form id="wifiform"><label class="f"><span>WiFi name (2.4 GHz)</span><input id="ssid" type="text" autocomplete="off" maxlength="32"></label>
+  <label class="f"><span>WiFi password</span><input id="pass" type="password" autocomplete="off" maxlength="63"></label>
+  <div class="btns"><button class="main" id="wifigo">Put board on WiFi</button><button type="button" id="wifioff">Turn WiFi off</button></div>
+  <p id="wifinote" class="soft small" role="status">Sent over the USB cable and stored on the board.</p></form></section>
+
+<section class="card"><h2>Weather</h2>
+  <p id="wx" class="soft"></p>
+  <form id="wxform"><label class="f"><span>Town</span><input id="town" type="text" autocomplete="off" maxlength="80"></label>
+  <label class="f"><span>Units</span><select id="unit"><option value="">Local</option><option value="c">Celsius</option><option value="f">Fahrenheit</option></select></label>
+  <div class="btns"><button class="main">Show weather</button><button type="button" id="wxoff">Turn off</button></div>
+  <p class="soft small">The town name goes to Open-Meteo once, then only a rough position.</p></form></section>
+
+<section class="card"><h2>Home Assistant</h2>
+  <form id="haform"><label class="f" style="margin-top:0"><span>Address</span><input id="haurl" type="url" placeholder="http://homeassistant.local:8123" autocomplete="off"></label>
+  <label class="f"><span>Long-lived access token</span><input id="hatoken" type="password" autocomplete="off"></label>
+  <div class="btns"><button class="main" id="hago">Connect</button></div></form>
+  <div id="hapick" hidden><p id="hainfo" class="soft"></p><div id="entbox" hidden><p>Buttons on the screen, up to four:</p><div id="ents"></div>
+  <label class="f"><span>Flash this light when Claude needs you</span><select id="haalert"></select></label></div>
+  <div class="btns"><button class="main" id="haload">Choose buttons</button><button class="main" id="hasave" hidden>Save</button><button id="haoff">Disconnect</button></div></div></section>
+
+<section class="card"><h2>Claude Code</h2>
+  <div class="row"><label for="hooked">Follow my Claude sessions<div class="soft small">Adds or removes the hooks in Claude's settings</div></label><input id="hooked" class="sw" type="checkbox" role="switch"></div></section>
+</main>
+<div id="toast" role="status"></div>
+
+<script nonce="%NONCE%">
+"use strict";
+const $ = id => document.getElementById(id), TOKEN = "%TOKEN%";
+let S = null, lost = 0, busyUntil = {};
+
+async function api(path, body) {
+  const r = await fetch("/ui" + path, {method: body ? "POST" : "GET", headers: {"X-Clawd": TOKEN}, body: body && JSON.stringify(body)});
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 403) { location.reload(); throw new Error("Reconnecting"); }
+  if (!r.ok) throw new Error(d.error || "That did not work");
+  return d;
+}
+let toastTimer;
+function toast(t) { $("toast").textContent = t; $("toast").classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => $("toast").classList.remove("on"), 4000); }
+const nice = e => { const t = e instanceof TypeError ? "The background program is not running" : e.message; return t[0].toUpperCase() + t.slice(1); };
+async function run(path, body, ok) { try { const r = await api(path, body); if (ok) toast(ok); poll(); return r; } catch (e) { toast(nice(e)); poll(); } }
+function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+const heat = p => p < 55 ? "var(--ok)" : p < 80 ? "var(--warn)" : "var(--bad)";
+function bar(id, p, plain) { $(id).style.width = p + "%"; if (!plain) $(id).style.background = heat(p); }
+const span = m => m >= 2880 ? Math.floor(m / 1440) + " days" : m >= 60 ? Math.floor(m / 60) + "h " + m % 60 + "m" : m + "m";
+const kilo = n => n >= 1e6 ? +(n / 1e6).toFixed(1) + "M" : n >= 1000 ? Math.round(n / 1000) + "k" : "" + n;
+const LINKS = {usb: "USB", wifi: "WiFi", ble: "Bluetooth"};
+// Leave a control alone while it is being used or its change is on the way.
+function put(id, v, key = "value") { const e = $(id); if (document.activeElement === e && key === "value" || (busyUntil[id] || 0) > Date.now()) return; e[key] = v; }
+
+function show() {
+  const st = S.state, x = S.extras, fat = Math.min(100, Math.round(100 * st.c / Math.max(1, st.m)));
+  $("link").textContent = S.link ? "Connected by " + LINKS[S.link] : "Board not connected";
+  $("link").className = "pill " + (S.link ? "good" : "poor");
+  $("project").textContent = st.p; $("label").textContent = st.l; $("detail").textContent = st.d || "\u00a0";
+  $("pet").setAttribute("aria-label", "Clawd: " + st.l + ", " + fat + "% fat");
+  bar("ctxbar", fat); $("ctx").textContent = kilo(st.c) + " of " + kilo(st.m) + " tokens, " + fat + "% fat";
+  $("today").textContent = "Today: " + x.rc[0] + (x.rc[0] === 1 ? " task, " : " tasks, ") + span(x.rc[1]) + " of work, peak " + x.rc[2] + "% fat";
+  $("demo").textContent = S.demo ? "Stop demo" : "Play demo";
+  for (const b of ["poke", "flip", "demo", "bright"]) $(b).disabled = !S.link;
+
+  const names = {idle: "your turn", sleep: "asleep", wait: "needs you", think: "thinking", type: "editing", bash: "running", read: "reading", web: "browsing", agent: "agents", done: "done", error: "error", compact: "compacting"};
+  const key = JSON.stringify([S.sessions, st.i]);
+  if ($("sessions").dataset.key !== key) {
+    const focus = document.activeElement?.dataset?.sid;
+    $("sessions").dataset.key = key;
+    $("sessions").replaceChildren(...S.sessions.map(([id, name, mood, f]) => {
+      const b = el("button", null, "sess"); b.dataset.sid = id; b.setAttribute("aria-pressed", id === st.i);
+      b.append(el("b", name, "cut"), el("span", names[mood] || mood, mood === "wait" ? "poor" : "soft"), el("span", f + "%"));
+      b.onclick = () => run("/view", {id}); return b;
+    }));
+    if (focus) $("sessions").querySelector(`[data-sid="${CSS.escape(focus)}"]`)?.focus();
+  }
+  $("nosess").hidden = S.sessions.length > 0; $("auto").hidden = S.sessions.length < 2;
+
+  $("lv").textContent = "Level " + x.lv + ", " + x.xp + "% to the next"; bar("lvbar", x.xp, true);
+  if ($("outfit").dataset.lv !== "" + x.lv) {
+    $("outfit").dataset.lv = x.lv;
+    $("outfit").replaceChildren(...[["auto", "Best or holiday"], ["none", "None"], ["beanie", "Beanie"], ["party", "Party hat"], ["cowboy", "Cowboy"], ["wizard", "Wizard"], ["crown", "Crown"], ["tophat", "Top hat"]].map(([v, n]) => {
+      const need = S.unlocks[v] || 0, o = el("option", need > x.lv ? n + " (level " + need + ")" : n); o.value = v; o.disabled = need > x.lv; return o;
+    }));
+  }
+  $("limits").hidden = !x.u.length; $("nolimits").hidden = !!x.u.length;
+  if (x.u.length) {
+    $("l5").textContent = "5 hours: " + x.u[0] + "%, resets in " + span(x.u[1]); bar("l5bar", x.u[0]);
+    $("l7").textContent = "Week: " + x.u[2] + "%, resets in " + span(x.u[3]); bar("l7bar", x.u[2]);
+  }
+  const c = S.set;
+  for (const k of ["approve", "dim", "sound", "clock24"]) put(k, c[k], "checked");
+  put("outfit", c.outfit); put("bright", c.bright); put("volume", c.volume); put("mode", S.mode); put("hooked", S.hooked, "checked");
+  put("quiet", !!c.quiet, "checked"); $("hours").hidden = !c.quiet;
+  if (c.quiet) { const [a, b] = c.quiet.split("-"); put("qa", +a); put("qb", +b); }
+  const b = S.board;
+  $("board").textContent = b.id ? "Clawd-" + b.id + ", firmware " + b.fw + (/^\d/.test(b.wifi || "") ? ", WiFi " + b.wifi : "") : "Plug the board in by USB to pair it.";
+  $("problem").textContent = S.link ? "" : S.error;
+  $("wifigo").disabled = $("wifioff").disabled = S.link !== "usb";
+  $("wx").textContent = S.place ? S.place + (x.tp ? ": " + x.tp.replace(/([CF])$/, "\u00b0$1") : "") : "Off. Give a town to see its weather behind Clawd.";
+  $("wxoff").hidden = !S.place;
+  $("haform").hidden = S.ha.on; $("hapick").hidden = !S.ha.on;
+  if (S.ha.on) $("hainfo").textContent = "Connected to " + S.ha.url + ". On the screen: " + (S.ha.buttons.map(b => b.name).join(", ") || "nothing yet") + ".";
+}
+
+async function poll() {
+  try { S = await api("/state"); lost = 0; show(); }
+  catch (e) { if (++lost > 1) { $("link").textContent = "Background program not running"; $("link").className = "pill err"; } }
+}
+setInterval(() => { if (!document.hidden) poll(); }, 1500);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+
+function setting(id, get, path = "/config", wrap = v => ({[id]: v})) {
+  $(id).onchange = () => { busyUntil[id] = Date.now() + 1200; run(path, wrap(get($(id)))); };
+}
+const checked = e => e.checked, value = e => e.value;
+for (const k of ["approve", "dim", "sound", "clock24"]) setting(k, checked);
+setting("outfit", value); setting("volume", e => +e.value);
+setting("bright", e => +e.value, "/board", v => ({t: "bright", v}));
+setting("mode", value, "/link", link => ({link}));
+setting("hooked", checked, "/hooks", on => ({on}));
+for (const [id, h] of [["qa", 22], ["qb", 8]]) {
+  for (let i = 0; i < 24; i++) { const o = el("option", (i + 11) % 12 + 1 + (i < 12 ? " AM" : " PM")); o.value = i; $(id).append(o); }
+  $(id).value = h;
+  $(id).onchange = () => { busyUntil.qa = busyUntil.qb = Date.now() + 1200; run("/config", {quiet: $("qa").value + "-" + $("qb").value}); };
+}
+$("quiet").onchange = () => { busyUntil.quiet = Date.now() + 1200; run("/config", {quiet: $("quiet").checked ? $("qa").value + "-" + $("qb").value : ""}); };
+$("poke").onclick = () => { hop = performance.now(); run("/board", {t: "poke"}); };
+$("flip").onclick = () => run("/board", {t: "flip"});
+$("demo").onclick = () => run("/demo", {go: 1});
+$("auto").onclick = () => run("/view", {id: ""});
+
+$("wifiform").onsubmit = async e => {
+  e.preventDefault();
+  const ssid = $("ssid").value.trim(), note = $("wifinote");
+  if (!ssid) return toast("Give the WiFi name");
+  if (!await run("/board", {t: "wifi", ssid, pass: $("pass").value})) return;
+  $("pass").value = "";
+  for (let i = 0; i < 20; i++) {
+    note.textContent = "Connecting...";
+    await new Promise(r => setTimeout(r, 1000));
+    const h = await api("/hello", {go: 1}).catch(() => ({}));
+    if (/^\d/.test(h.wifi || "")) { note.textContent = "On WiFi at " + h.wifi + ". You can unplug the cable."; return poll(); }
+  }
+  note.textContent = "Could not connect. Check the name and password, and that the network is 2.4 GHz.";
+};
+$("wifioff").onclick = () => run("/board", {t: "wifi", ssid: "", pass: ""}, "WiFi is off on the board");
+$("wxform").onsubmit = async e => { e.preventDefault(); if (!$("town").value.trim()) return toast("Give a town");
+  const r = await run("/weather", {place: $("town").value, unit: $("unit").value}); if (r) { toast("Showing " + r.name); $("town").value = ""; } };
+$("wxoff").onclick = () => run("/weather", {place: ""}, "Weather is off");
+
+function choices(names) {
+  const ids = Object.keys(names).sort((a, b) => names[a].localeCompare(names[b])), on = S.ha.buttons.map(b => b.id);
+  $("ents").replaceChildren(...ids.map(i => { const l = el("label"), c = el("input"); c.type = "checkbox"; c.value = i; c.checked = on.includes(i);
+    c.onchange = () => { if ($("ents").querySelectorAll(":checked").length > 4) { c.checked = false; toast("Four fit on the screen"); } };
+    l.append(c, el("span", names[i]), el("span", i, "soft small cut")); return l; }));
+  $("haalert").replaceChildren(...["", ...ids.filter(i => i.startsWith("light."))].map(i => { const o = el("option", i ? names[i] : "None"); o.value = i; return o; }));
+  $("haalert").value = S.ha.alert;
+  $("entbox").hidden = $("hasave").hidden = false; $("haload").hidden = true;
+}
+$("haform").onsubmit = async e => { e.preventDefault(); $("hago").disabled = true;
+  const r = await run("/ha", {url: $("haurl").value, token: $("hatoken").value}, "Connected"); $("hago").disabled = false;
+  if (r) { $("hatoken").value = ""; choices(r.names); } };
+$("haload").onclick = async () => { const r = await run("/ha", {go: 1}); if (r) choices(r.names); };
+$("hasave").onclick = async () => { const buttons = [...$("ents").querySelectorAll(":checked")].map(c => c.value);
+  if (await run("/ha", {buttons, alert: $("haalert").value}, "Saved")) { $("entbox").hidden = $("hasave").hidden = true; $("haload").hidden = false; } };
+$("haoff").onclick = () => { if (confirm("Disconnect Home Assistant and delete its token from this computer?")) {
+  $("entbox").hidden = $("hasave").hidden = true; $("haload").hidden = false; run("/ha", {off: 1}, "Disconnected"); } };
+
+// ---- a little Clawd ----
+const g = $("pet").getContext("2d"), still = matchMedia("(prefers-reduced-motion:reduce)");
+let fat = -1, hop = -9999;
+function draw(t) {
+  requestAnimationFrame(draw);
+  if (!S || document.hidden || t - draw.at < 60) return;
+  draw.at = t;
+  if (still.matches) t = 1000;
+  const m = S.state.s, want = Math.min(1, S.state.c / Math.max(1, S.state.m)), hr = new Date().getHours(), night = hr < 6 || hr >= 19;
+  fat = fat < 0 ? want : fat + (want - fat) * .08;
+  const box = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
+  const sky = g.createLinearGradient(0, 0, 0, 48);
+  sky.addColorStop(0, night ? "#0a0f2c" : "#58b0ec"); sky.addColorStop(1, night ? "#25305e" : "#cdeefc");
+  g.fillStyle = sky; g.fillRect(0, 0, 120, 60);
+  if (night) { for (let i = 0; i < 16; i++) box((i * 53 + 17) % 120, (i * 37 + 5) % 32, 1, 1, "#f5f0e6"); for (const [x, y, w, h] of [[102, 5, 4, 1], [101, 6, 3, 1], [100, 7, 3, 4], [101, 11, 3, 1], [102, 12, 4, 1]]) box(x, y, w, h, "#f5f0e6"); }
+  else box(98, 6, 9, 9, "#f2c14e");
+  for (let x = 0; x < 120; x++) box(x, 43 + 3 * Math.sin(x * .075 + .6), 1, 12, night ? "#1c2b45" : "#93cf92");
+  box(0, 53, 120, 7, night ? "#17301f" : "#5aa452");
+  const rest = ["sleep", "idle"].includes(m), wait = m === "wait", glad = m === "done" || performance.now() - hop < 900;
+  const bob = glad || wait ? 4 * Math.abs(Math.sin(t / 190)) : rest ? 0 : (t / 200 | 0) % 2;
+  const w = 10 + fat * 20, h = 14 + fat * 15, X = 60, Y = 53 - 3 - bob, T = Y - h, C = "#d97757", D = "#ae5438", K = "#080808";
+  for (const k of [-.8, -.4, .4, .8]) box(X + k * w - 1, Y - 1, 3, 4, D);
+  const arm = wait || glad ? T - 1 + (t / 150 | 0) % 2 * 3 : m === "type" ? T + h / 2 + (t / 90 | 0) % 2 * 2 : T + h / 2;
+  box(X - w - 4, arm, 6, 4, C); box(X + w - 2, arm, 6, 4, C);
+  for (let r = 0; r < h; r++) { const q = r / h, k = w * (.72 + .28 * Math.sin(Math.min(1, q * 1.5) * 1.57)); box(X - k, T + r, 2 * k, 1.5, q > .9 ? D : C); }
+  if (fat > .2) box(X - w * .55, T + h * .5, w * 1.1, h * .36, "#efa083");
+  const e = 5 + fat * 5, y = T + 4;
+  for (const s of [-1, 1]) {
+    const x = X + s * e - 1;
+    if (m === "error") { box(x, y, 1, 1, K); box(x + 2, y, 1, 1, K); box(x + 1, y + 1, 1, 1, K); box(x, y + 2, 1, 1, K); box(x + 2, y + 2, 1, 1, K); }
+    else if (m === "sleep" || t % 3700 < 130) box(x - 1, y + 2, 4, 1, K);
+    else if (glad) { box(x - 1, y + 2, 1, 1, K); box(x, y + 1, 2, 1, K); box(x + 2, y + 2, 1, 1, K); }
+    else box(x, y, 2, 4, K);
+  }
+  if (fat > .35) { box(X - e - 5, y + 5, 3, 2, "#f08aa0"); box(X + e + 2, y + 5, 3, 2, "#f08aa0"); }
+  g.font = "bold 10px sans-serif"; g.fillStyle = night ? "#f5f0e6" : "#393431";
+  if (m === "sleep") g.fillText((t / 700 | 0) % 2 ? "z" : "Zz", X + w + 6, T + 2);
+  if (wait) { g.fillStyle = "#f2c14e"; g.fillText("!", X + w + 8, T + 2); }
+  if (!rest && !wait && !glad && m !== "error") for (let i = 0; i < 3; i++) box(X + w + 7 + i * 5, T - ((t / 200 | 0) % 3 === i) * 2, 3, 3, "#f5f0e6");
+}
+draw.at = 0;
+poll(); requestAnimationFrame(draw);
+</script>
+</body>
+</html>

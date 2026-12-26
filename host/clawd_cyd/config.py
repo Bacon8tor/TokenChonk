@@ -24,6 +24,7 @@ DEFAULTS = {
     "volume": 2,  # 1-3
     "quiet": "22-8",  # no sounds between these hours; "" = never quiet
     "dim": True,
+    "bright": 200,
     "outfit": "auto",
     "place": {},  # weather; empty = off
     "ha_url": "",

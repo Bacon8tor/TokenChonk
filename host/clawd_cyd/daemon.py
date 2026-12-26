@@ -2,11 +2,13 @@
 import asyncio
 import json
 import logging
+import hmac
 import logging.handlers
+import secrets
 import time
 from pathlib import Path
 
-from . import __version__, config, links, outside, prompts, secure, stats
+from . import __version__, config, demo, links, outside, prompts, secure, stats
 from .sessions import WORKING, Tracker
 
 log = logging.getLogger("clawd")
@@ -43,6 +45,8 @@ class Daemon:
         self.limits: list = []
         self.sky = (0, "")
         self.jobs: set = set()
+        self.token = secrets.token_urlsafe(24)  # proves a request comes from our own page
+        self.demo_job: asyncio.Task | None = None
         self.alerted: set = set()
         self.link: links.Link | None = None
         self.error = ""
@@ -54,7 +58,7 @@ class Daemon:
 
     # ---- local HTTP -------------------------------------------------------
     async def serve(self, reader, writer):
-        status, body = 400, {}
+        status, body, extra = 400, {}, ""
         try:
             head = (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)).decode("latin1")
             first, *rest = head.split("\r\n")
@@ -64,7 +68,18 @@ class Daemon:
             raw = await asyncio.wait_for(reader.readexactly(length), 5) if 0 < length <= 32 << 20 else b""
             host = headers.get("host", "").rsplit(":", 1)[0]
             # Web pages can reach localhost too: turn away anything browser-shaped.
-            if "origin" in headers or host not in ("127.0.0.1", "localhost"):
+            if host not in ("127.0.0.1", "localhost"):
+                status = 403
+            elif path == "/" and method == "GET":
+                status, body, extra = self.page()
+            elif path.startswith("/ui/"):
+                if headers.get("origin", f"http://{headers['host']}") != f"http://{headers['host']}" or not hmac.compare_digest(
+                        headers.get("x-clawd", "").encode(), self.token.encode()):
+                    status = 403
+                else:
+                    msg = json.loads(raw) if raw else {}
+                    status, body = await self.panel(method, path[3:], msg) if isinstance(msg, dict) else (400, {})
+            elif "origin" in headers:
                 status = 403
             else:
                 msg = json.loads(raw) if raw else {}
@@ -74,19 +89,116 @@ class Daemon:
                     status, body = await self.route(method, path, msg)
         except (ValueError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
             pass
-        except links.LinkError as e:
+        except (links.LinkError, outside.OutsideError) as e:
             status, body = 503, {"error": str(e)}
         except OSError:
             return writer.close()
         # Claude Code reads the reply to a hook as hook output, so it must stay empty.
-        out = json.dumps(body).encode() if body else b""
+        kind = "text/html; charset=utf-8" if isinstance(body, str) else "application/json"
+        out = body.encode() if isinstance(body, str) else json.dumps(body).encode() if body else b""
         try:
-            writer.write(f"HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {len(out)}\r\n"
+            writer.write(f"HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\n{extra}Content-Length: {len(out)}\r\n"
                          "Connection: close\r\n\r\n".encode() + out)
             await writer.drain()
         except OSError:
             pass
         writer.close()
+
+    # ---- control panel ----------------------------------------------------
+    def page(self):
+        """Other sites cannot read this page (no CORS), frame it, or run scripts in it."""
+        nonce = secrets.token_urlsafe(16)
+        html = (Path(__file__).parent / "panel.html").read_text("utf-8")
+        csp = (f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; "
+               "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        head = (f"Content-Security-Policy: {csp}\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n"
+                "X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n")
+        return 200, html.replace("%NONCE%", nonce).replace("%TOKEN%", self.token), head
+
+    async def panel(self, method, path, body):
+        if method == "GET" and path == "/state":
+            from . import cli
+            c = self.cfg
+            try:
+                hooks = claude_settings().get("hooks") or {}
+                hooked = cli.without_ours(hooks) != hooks
+            except (AttributeError, TypeError):
+                hooked = False
+            return 200, {**(await self.route("GET", "/status", {}))[1], "hooked": hooked, "demo": self.override is not None,
+                         "unlocks": stats.UNLOCKS, "ha": {"url": c["ha_url"], "on": bool(c["ha_token"]), "buttons": c["ha_buttons"],
+                                                          "alert": c["ha_alert"]},
+                         "set": {k: c[k] for k in ("approve", "sound", "volume", "quiet", "dim", "bright", "outfit", "clock24")},
+                         "unit": c["place"].get("unit", "")}
+        if method != "POST":
+            return 404, {"error": "not found"}
+        if path == "/config":
+            if any(k.startswith("ha_") or k == "place" for k in body):  # these have their own, checked, ways in
+                return 400, {"error": "unknown setting"}
+            return await self.route("POST", path, body)
+        if path in ("/board", "/link"):
+            return await self.route("POST", path, body)
+        if path == "/hello":
+            return await self.route("GET", path, {})
+        if path == "/view":
+            self.on_event("view " + (str(body.get("id") or "") or "auto"))
+            return 200, {"ok": True}
+        if path == "/demo":
+            if self.demo_job and not self.demo_job.done():
+                self.demo_job.cancel()
+            else:
+                self.demo_job = asyncio.create_task(self.play_demo())
+            return 200, {"ok": True}
+        if path == "/weather":
+            name = str(body.get("place") or "").strip()
+            place = await asyncio.to_thread(outside.find_place, name) if name else {}
+            if place and body.get("unit") in ("c", "f"):
+                place["unit"] = body["unit"]
+            self.change({"place": place})
+            return 200, {"name": place.get("name", "")}
+        if path == "/hooks":
+            from . import cli
+            try:
+                on = bool(body.get("on"))
+                cli.edit_settings(cli.with_ours if on else cli.without_ours, on)
+            except SystemExit as e:
+                return 400, {"error": str(e)}
+            return 200, {"ok": True}
+        if path == "/ha":
+            return await self.panel_ha(body)
+        return 404, {"error": "not found"}
+
+    async def panel_ha(self, body):
+        """setup: address and token. save: chosen buttons and alert light. Always answers with what can be chosen."""
+        if body.get("off"):
+            self.change({"ha_url": "", "ha_token": "", "ha_buttons": [], "ha_alert": ""})
+            return 200, {"ok": True}
+        url, token = str(body.get("url") or "").strip() or self.cfg["ha_url"], str(body.get("token") or "").strip()
+        if not token and url == self.cfg["ha_url"]:  # never send the saved token to a new address
+            token = self.cfg["ha_token"]
+        if not url.startswith(("http://", "https://")) or not token or not (url + token).isprintable():
+            return 400, {"error": "give the full address, starting with http, and an access token"}
+        try:
+            names = await asyncio.to_thread(outside.ha_names, url, token)
+        except ValueError as e:
+            raise outside.OutsideError(str(e)) from None
+        new = {"ha_url": url, "ha_token": token}
+        if "buttons" in body:
+            ids, alert = [i for i in body["buttons"] or [] if i in names][:4], body.get("alert") or ""
+            new["ha_buttons"] = [{"id": i, "name": names[i]} for i in ids]
+            new["ha_alert"] = alert if alert in names and alert.startswith("light.") else ""
+        self.change(new)
+        self.wake.set()
+        return 200, {"names": names}
+
+    async def play_demo(self):
+        try:
+            for step in demo.STEPS:
+                self.override = demo.frame(*step)
+                self.wake.set()
+                await asyncio.sleep(4)
+        finally:
+            self.override = None
+            self.wake.set()
 
     async def permission(self, e: dict, reader) -> dict:
         """Hold the hook open while the prompt is on the screen. An empty reply leaves the decision
@@ -255,6 +367,8 @@ class Daemon:
                 raise links.LinkError("WiFi details are only sent over USB; plug the board in")
             async with self.lock:
                 await self.link.send(**body)
+                if body.get("t") == "bright":
+                    self.change({"bright": max(5, min(255, int(body.get("v") or 200)))})
                 if body.get("t") == "wifi":
                     await self.link.expect("ok", timeout=5)
             return 200, {"ok": True}
@@ -407,6 +521,8 @@ class Daemon:
         self.wake.set()
         server.close()
         weather.cancel()
+        if self.demo_job:
+            self.demo_job.cancel()
         for a in self.asks.values():
             a["answer"].cancel()
         await asyncio.wait({task}, timeout=20)

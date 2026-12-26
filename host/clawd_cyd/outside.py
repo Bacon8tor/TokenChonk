@@ -1,6 +1,7 @@
 """Things fetched from elsewhere: weather (Open-Meteo) and Home Assistant. Both are off until set up."""
 import json
 import re
+import socket
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -25,7 +26,10 @@ def _json(req, timeout=8):
     except urllib.error.HTTPError as e:
         raise OutsideError("the access token was refused" if e.code == 401 else f"error {e.code}") from None
     except (OSError, ValueError) as e:
-        raise OutsideError(str(getattr(e, "reason", e))) from None
+        why = getattr(e, "reason", e)
+        raise OutsideError("nothing answers at that address" if isinstance(why, ConnectionRefusedError) else
+                           "that address was not found" if isinstance(why, socket.gaierror) else
+                           "no answer in time" if isinstance(why, TimeoutError) else str(why)) from None
 
 
 # ---- weather ----------------------------------------------------------------
@@ -36,7 +40,7 @@ def find_place(name: str) -> dict:
     if not hits:
         raise OutsideError(f"no place called {name!r}")
     p = hits[0]
-    return {"name": ", ".join(x for x in (p["name"], p.get("admin1"), p.get("country")) if x),
+    return {"name": ", ".join(dict.fromkeys(x for x in (p["name"], p.get("admin1"), p.get("country")) if x)),
             "lat": round(p["latitude"], 1), "lon": round(p["longitude"], 1),
             "unit": "f" if p.get("country_code") == "US" else "c"}
 

@@ -8,7 +8,7 @@ is what the code does not tell you.
 
 ## State (25 Dec 2026)
 
-- Firmware 1.2.0 and host 1.1.0. All planned features are built.
+- Firmware 1.2.0 and host 1.2.0. All planned features are built.
 - Confirmed on the real board: USB, Bluetooth, touch, the drawing.
 - Not yet tried for real: a genuine Claude permission prompt answered from the screen, the speaker,
   a live Home Assistant, WiFi on a real network, the resistive 3248S035R, Linux with the board attached.
@@ -20,7 +20,9 @@ is what the code does not tell you.
   `screens` (prompt, overview, menu), `links` (USB, WiFi, BLE, pairing), `secure`, `sound`.
 - `host/clawd_cyd`: `daemon.py` (hooks over HTTP on 127.0.0.1:47800, drives the board), `sessions.py`
   (hook events to one state), `context.py` (fatness), `prompts.py` and `secure.py` (permission prompts),
-  `stats.py`, `outside.py` (weather, Home Assistant), `cli.py`.
+  `stats.py`, `outside.py` (weather, Home Assistant), `cli.py`, `panel.html` (control panel, no build step).
+- The panel talks to `/ui/*`, which needs the per-run token in the page and our own Origin. Every other
+  path refuses any Origin. Never return `ha_token` or `key`, and never let the panel answer permission prompts.
 - `secure.py` and `secure.cpp` must match byte for byte.
 
 ## Working on it

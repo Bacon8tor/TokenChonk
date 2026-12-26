@@ -24,6 +24,23 @@ def _entries_backwards(path: Path):
             continue
 
 
+def first_folder(path) -> str:
+    """Where the session started; hooks report wherever its shell has wandered to since."""
+    try:
+        with open(path, "rb") as f:
+            for line in f.read(TAIL).split(b"\n"):
+                if b'"cwd"' in line:
+                    try:
+                        cwd = json.loads(line).get("cwd")
+                    except (ValueError, AttributeError):
+                        continue
+                    if isinstance(cwd, str) and cwd:
+                        return cwd
+    except OSError:
+        pass
+    return ""
+
+
 def read_transcript(path) -> tuple[int, str] | None:
     """(tokens in context, model) from the newest main-thread reply."""
     try:

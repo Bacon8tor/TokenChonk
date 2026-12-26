@@ -330,6 +330,31 @@ def test_daemon_end_to_end(tmp_path, monkeypatch):
         assert board.got["info"]["u"][0] == 15 and board.got["info"]["u"][2:] == [0, 0]
         d.cfg["ha_token"] = "hush"
         assert b"hush" not in (await http(port, "GET", "/status"))[1]
+        # control panel: only our own page may use it
+        status, page = await http(port, "GET", "/")
+        assert status == 200 and d.token.encode() in page and b"%NONCE%" not in page
+        ours = f"X-Clawd: {d.token}\r\n"
+        same = ours + f"Origin: http://127.0.0.1:{port}\r\n"
+        assert (await http(port, "GET", "/ui/state"))[0] == 403
+        assert (await http(port, "POST", "/ui/config", {"sound": True}, f"Origin: http://127.0.0.1:{port}\r\n"))[0] == 403
+        assert (await http(port, "POST", "/ui/config", {"sound": True}, ours + "Origin: http://evil.test\r\n"))[0] == 403
+        assert (await http(port, "POST", "/hook", {}, same))[0] == 403
+        status, state = await http(port, "GET", "/ui/state", None, ours)
+        assert status == 200 and b"hush" not in state and b'"key"' not in state
+        assert (await http(port, "POST", "/ui/config", {"sound": True, "volume": 3}, same))[0] == 200 and d.cfg["volume"] == 3
+        assert (await http(port, "POST", "/ui/config", {"ha_url": "http://evil.test"}, same))[0] == 400
+        d.cfg["ha_url"] = "http://ha"  # the saved token must not follow a new address
+        assert (await http(port, "POST", "/ui/ha", {"url": "http://evil.test"}, same))[0] == 400
+        monkeypatch.setattr(outside, "ha_names", lambda u, t: {"light.a": "A", "switch.b": "B"})
+        assert (await http(port, "POST", "/ui/ha", {"buttons": ["switch.b", "nope"], "alert": "switch.b"}, same))[0] == 200
+        assert d.cfg["ha_buttons"] == [{"id": "switch.b", "name": "B"}] and d.cfg["ha_alert"] == ""
+        await http(port, "POST", "/ui/demo", {}, same)
+        await until(lambda: board.states[-1]["p"] == "Clawd demo")
+        await http(port, "POST", "/ui/demo", {}, same)
+        await until(lambda: board.states[-1]["p"] != "Clawd demo")
+        monkeypatch.setattr(cli, "SETTINGS", tmp_path / "claude.json")
+        assert (await http(port, "POST", "/ui/hooks", {"on": True}, same))[0] == 200
+        assert "PermissionRequest" in (tmp_path / "claude.json").read_text()
         assert (await http(port, "POST", "/stop", {}))[0] == 200
         await asyncio.wait_for(run, 10)
         srv.close()
@@ -423,3 +448,13 @@ def test_status_line_setting(tmp_path, monkeypatch):
     f.write_text('{"statusLine": {"type": "command", "command": "mine"}}')
     cli.edit_settings(cli.with_ours, True)
     assert json.loads(f.read_text())["statusLine"]["command"] == "mine"
+
+
+def test_project_name_stays(clock, tmp_path):
+    t = Tracker(clock)
+    t.handle(ev("UserPromptSubmit"))
+    t.handle(ev("PreToolUse", tool_name="Read", cwd="C:/code/my-app/deep/down"))
+    assert t.snapshot()["p"] == "my-app"
+    f = write(tmp_path / "t.jsonl", {"type": "x"}, {"type": "user", "cwd": "/home/me/site"})
+    t.handle(ev("UserPromptSubmit", sid="b", cwd="/home/me/site/src", transcript_path=str(f)))
+    assert t.listing()[1][1] == "site"

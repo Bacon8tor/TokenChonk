@@ -2,6 +2,7 @@
 import argparse
 import getpass
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -9,9 +10,10 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import webbrowser
 from pathlib import Path
 
-from . import config, outside, stats
+from . import config, demo, outside, stats
 
 SETTINGS = Path.home() / ".claude" / "settings.json"
 URL = f"http://127.0.0.1:{config.PORT}"
@@ -102,7 +104,10 @@ def with_ours(hooks: dict) -> dict:
 
 
 def status_line() -> dict:
-    exe = Path(sys.executable).as_posix()
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe":  # the background process; that one cannot print
+        exe = exe.with_name("python.exe")
+    exe = exe.as_posix()
     return {"type": "command", "command": (f'"{exe}"' if " " in exe else exe) + " -m clawd_cyd statusline"}
 
 
@@ -230,15 +235,10 @@ def cmd_link(a):
 
 def cmd_demo(a):
     need_daemon()
-    steps = [("idle", "Your turn", 10), ("think", "Thinking", 40), ("read", "Reading", 90), ("type", "Editing", 140),
-             ("bash", "Running", 190), ("web", "Browsing", 240), ("agent", "Delegating", 290), ("wait", "Needs you", 330),
-             ("error", "Oops", 350), ("done", "Done", 392), ("compact", "Working it off", 392), ("idle", "Your turn", 30),
-             ("sleep", "Napping", 30)]
     try:
-        for mood, label, k in steps:
-            print(f"  {label:15} {k}k / 400k")
-            call("/demo", {"t": "state", "s": mood, "l": label, "d": "demo", "p": "Clawd demo", "c": k * 1000, "m": 400_000,
-                           "n": 1, "a": 4 if mood == "agent" else 0})
+        for step in demo.STEPS:
+            print(f"  {step[1]:15} {step[2]}k / 400k")
+            call("/demo", demo.frame(*step))
             time.sleep(a.secs)
     finally:
         call("/demo", {})
@@ -333,6 +333,43 @@ def cmd_simple(msg):
     return f
 
 
+def app_window(url: str):
+    """A window without tabs or address bar if a Chromium browser is around, else the normal browser."""
+    roots = [os.environ.get(v, "") for v in ("ProgramFiles", "ProgramFiles(x86)", "LocalAppData")]
+    paths = [Path(r, p) for p in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe") for r in roots if r]
+    names = ("google-chrome", "chromium", "chromium-browser", "microsoft-edge", "brave-browser")
+    exe = next((str(p) for p in paths if p.exists()), None) or next(filter(None, map(shutil.which, names)), None)
+    if exe:
+        subprocess.Popen([exe, f"--app={url}", "--window-size=1080,860"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        webbrowser.open(url)
+
+
+def shortcut() -> Path:
+    if sys.platform != "win32":
+        f = Path.home() / ".local/share/applications/tokenchonk.desktop"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f'[Desktop Entry]\nType=Application\nName=TokenChonk\nExec="{sys.executable}" -m clawd_cyd gui\n'
+                     "Categories=Utility;\n", "utf-8")
+        return f
+    # Paths go in through the environment so odd characters cannot break the script.
+    script = ("$s=(New-Object -ComObject WScript.Shell); $f=Join-Path $s.SpecialFolders('Desktop') 'TokenChonk.lnk';"
+              "$l=$s.CreateShortcut($f); $l.TargetPath=$env:CLAWD_EXE; $l.Arguments='-m clawd_cyd gui'; $l.Save(); $f")
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True,
+                       env={**os.environ, "CLAWD_EXE": background_python()})
+    if r.returncode or not r.stdout.strip():
+        raise SystemExit("clawd: could not make the shortcut")
+    return Path(r.stdout.strip())
+
+
+def cmd_gui(a):
+    if a.shortcut:
+        return print(f"Created {shortcut()}")
+    need_daemon()
+    app_window(URL + "/")
+
+
 def cmd_start(a):
     need_daemon()
     print("Running.")
@@ -382,6 +419,8 @@ def main(argv=None):
     add("flip", cmd_simple({"t": "flip"}), "rotate the screen 180 degrees")
     add("poke", cmd_simple({"t": "poke"}), "poke him")
     add("bright", cmd_simple({"t": "bright"}), "set brightness, 5-255").add_argument("value", type=int)
+    add("gui", cmd_gui, "open the control panel").add_argument("--shortcut", action="store_true",
+                                                               help="put an icon on the desktop (Linux: in the app menu)")
     add("start", cmd_start, "start the background process")
     add("stop", cmd_stop, "stop the background process")
     add("daemon", cmd_daemon).add_argument("--foreground", action="store_true")

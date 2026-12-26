@@ -22,6 +22,13 @@ Unofficial hobby project, not affiliated with or endorsed by Anthropic. Claude a
 `clawd install` adds hooks to `~/.claude/settings.json` (your original is kept as
 `settings.json.before-clawd`). `clawd uninstall` removes only those hooks.
 
+## Control panel
+
+`clawd gui` opens a window with everything in one place: what he is doing, your sessions, hats, sound,
+screen, connection, WiFi, weather and Home Assistant. `clawd gui --shortcut` puts an icon on the
+desktop (on Linux, in the app menu). It uses Edge or Chrome for a plain window if you have one,
+otherwise your normal browser. It works only on this computer, and other websites cannot use it.
+
 ## Going wireless
 
 Plug the board in by USB once. That pairs it, by giving it a secret key that WiFi and
@@ -96,7 +103,7 @@ in `~/.clawd-cyd/config.json`, then `clawd stop` and `clawd start`.
 
 ## Commands
 
-`clawd status`, `approve`, `sound`, `dim`, `outfit`, `weather`, `ha`, `demo`, `link`, `wifi`, `wifi --off`, `bright 5-255`, `clock 12|24`, `flip`, `poke`, `start`,
+`clawd gui`, `status`, `approve`, `sound`, `dim`, `outfit`, `weather`, `ha`, `demo`, `link`, `wifi`, `wifi --off`, `bright 5-255`, `clock 12|24`, `flip`, `poke`, `start`,
 `stop`, `install`, `uninstall`. The log is `~/.clawd-cyd/daemon.log`.
 
 Run `clawd stop` before flashing, because it holds the serial port.
