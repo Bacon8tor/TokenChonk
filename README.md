@@ -1,11 +1,13 @@
-# Clawd CYD
+# TokenChonk
 
-A desk buddy for Claude Code on a 3.5" ESP32 Cheap Yellow Display. Clawd acts out what
-Claude is doing and **gets fatter as the context window fills up**. When Claude compacts,
+A desk buddy for Claude Code on a 3.5" ESP32 Cheap Yellow Display. He eats tokens and gets chonky:
+the pet, Clawd, acts out what Claude is doing and **gets fatter as the context window fills up**. When Claude compacts,
 he hits the treadmill and slims down. Works from Windows or Linux over USB, WiFi or Bluetooth.
 
-Inspired by [TamaClaude](https://github.com/thaitop/tamaclaude) (macOS); no code is shared.
-Unofficial, not affiliated with Anthropic.
+Inspired by [TamaClaude](https://github.com/thaitop/tamaclaude) by thaitop (macOS, MIT), which had the idea
+of a desk pet that mirrors Claude Code. This is separate code and artwork.
+
+Unofficial hobby project, not affiliated with or endorsed by Anthropic. Claude and Clawd are theirs.
 
 ## Set up
 

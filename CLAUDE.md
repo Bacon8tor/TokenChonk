@@ -1,4 +1,7 @@
-# Clawd CYD: notes for Claude
+# TokenChonk: notes for Claude
+
+The project is TokenChonk. The pet is Clawd, and the command, Python package (`clawd-cyd`), settings
+folder (`~/.clawd-cyd`) and Bluetooth name (`Clawd-XXXX`) keep that name so installs keep working.
 
 Desk buddy for Claude Code on an ESP32-3248S035C (3.5" CYD). README.md is the user guide; this file
 is what the code does not tell you.
