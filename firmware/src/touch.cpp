@@ -12,6 +12,8 @@ static bool known = false, fitted = false;
 
 static const int POINTS = 5;  // three to work it out, two to check it
 static const float AT[POINTS][2] = {{0.1f, 0.15f}, {0.9f, 0.15f}, {0.1f, 0.85f}, {0.9f, 0.85f}, {0.35f, 0.6f}};
+// The corners are not there on round glass.
+static const float AT_ROUND[POINTS][2] = {{0.25f, 0.2f}, {0.75f, 0.2f}, {0.25f, 0.8f}, {0.75f, 0.8f}, {0.35f, 0.6f}};
 static int step = -1;
 static float raw[POINTS][2];
 static float sumX, sumY;
@@ -31,6 +33,7 @@ void begin(CydDisplay& d, const char* board, Touch chip, bool k) {
   if (!trusted() && prefs.getString("asked", "") != board) calibrate(millis());
 }
 
+bool present() { return cal.chip != (uint8_t)Touch::NONE; }
 bool trusted() { return known || fitted; }
 bool calibrating() { return step >= 0; }
 #ifdef CLAWD_TEST_TAP
@@ -55,6 +58,7 @@ bool read(int32_t* x, int32_t* y, bool flipped) {
 }
 
 void calibrate(uint32_t now) {
+  if (!present()) return;
   step = 0;
   seen = used = misses = 0;
   lastAt = now;
@@ -63,7 +67,11 @@ void calibrate(uint32_t now) {
 }
 
 // Where a cross is with the screen the normal way up; the fit is kept for that.
-static void target(int i, float* x, float* y) { *x = AT[i][0] * ui::W; *y = AT[i][1] * ui::H; }
+static void target(int i, float* x, float* y) {
+  const float* p = ui::round ? AT_ROUND[i] : AT[i];
+  *x = p[0] * ui::W;
+  *y = p[1] * ui::H;
+}
 
 static bool solve(float* a) {
   const float *p = raw[0], *q = raw[1], *r = raw[2];

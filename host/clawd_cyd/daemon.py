@@ -135,7 +135,8 @@ class Daemon:
             return 200, {**(await self.route("GET", "/status", {}))[1], "hooked": hooked, "demo": self.override is not None,
                          "unlocks": stats.UNLOCKS, "ha": {"url": c["ha_url"], "on": bool(c["ha_token"]), "buttons": c["ha_buttons"],
                                                           "alert": c["ha_alert"]},
-                         "set": {k: c[k] for k in ("approve", "sound", "volume", "quiet", "dim", "bright", "outfit", "clock24")},
+                         "set": {**{k: c[k] for k in ("approve", "sound", "volume", "quiet", "dim", "bright", "outfit", "clock24")},
+                                 **{k: v for k, v in (self.link.hello if self.link else {}).items() if k == "bright"}},  # each board has its own
                          "unit": c["place"].get("unit", ""), "setup": c["setup"]}
         if method == "GET" and path == "/setup":
             return 200, await self.setup_state()
@@ -192,7 +193,7 @@ class Daemon:
             self.driver = (now, self.driver[1])
             self.driver = (now, await asyncio.to_thread(flash.missing_driver))
         return {"ports": ports, "port": getattr(self.link, "port", ""), "driver": "" if ports else self.driver[1], "usb_error": self.usb_error,
-                "fw": await asyncio.to_thread(flash.version), "flash": self.flash, "boards": config.BOARDS,
+                "fw": await asyncio.to_thread(flash.version), "flash": self.flash, "boards": config.boards_for(self.link.hello if self.link else {}),
                 "claude": bool(shutil.which("claude")) or (Path.home() / ".claude").exists()}
 
     def start_flash(self, body):
@@ -429,6 +430,8 @@ class Daemon:
                 await self.link.send(**body)
                 if body.get("t") == "bright":
                     self.change({"bright": max(5, min(255, int(body.get("v") or 200)))})
+                    if "bright" in self.link.hello:
+                        self.link.hello["bright"] = self.cfg["bright"]
                 if body.get("t") == "wifi":
                     await self.link.expect("ok", timeout=5)
             return 200, {"ok": True}
@@ -460,7 +463,7 @@ class Daemon:
     async def choose_board(self, body):
         """Overrides what the board found out about itself. It restarts, so the link is opened again."""
         name, fix = body.get("v") or "", body.get("c") or 0
-        if name and name not in config.BOARDS or type(fix) is not int or not 0 <= fix <= 7:
+        if name and name not in config.ALL_BOARDS or type(fix) is not int or not 0 <= fix <= 7:
             return 400, {"error": "unknown board"}
         if self.link.name != "usb":
             raise links.LinkError("the board type can only be changed over USB; plug the board in")

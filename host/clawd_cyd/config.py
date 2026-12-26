@@ -9,10 +9,19 @@ CONFIG = HOME / "config.json"
 LOG = HOME / "daemon.log"
 PORT = 47800
 
-# The names the firmware knows (firmware/src/display.cpp). One image fits them all: it finds out which it is on.
+# The names the firmware knows (firmware/src/display.cpp and display_s3.cpp). There is one image for each chip, and it
+# finds out which of these it is on.
 BOARDS = {"3248S035": '3.5", ESP32-3248S035C or R', "2432S024": '2.4", ESP32-2432S024C or R', "2432S028": '2.8", ESP32-2432S028R',
           "2432S028v3": '2.8", ESP32-2432S028R with two USB ports', "JC2432W328": '2.8", Guition JC2432W328C',
           "2432S032": '3.2", ESP32-2432S032C or R'}
+S3_BOARDS = {"ROUND21": '2.1" round, Waveshare ESP32-S3-LCD-Driver-Board', "ROUND28": '2.8" round, Waveshare ESP32-S3-LCD-Driver-Board'}
+ALL_BOARDS = {**BOARDS, **S3_BOARDS}
+
+
+def boards_for(hello: dict) -> dict:
+    return S3_BOARDS if hello.get("chip") == "esp32s3" else BOARDS
+
+
 DEFAULTS = {
     "link": "auto",  # auto | usb | wifi | ble
     "port": "",  # serial port override, e.g. COM5 or /dev/ttyUSB0

@@ -1,6 +1,7 @@
 #include "sound.h"
 
 namespace sound {
+#ifdef HAS_LED_SOUND_LDR
 static const int PIN = 26, CH = 4;  // channel 4 has a timer the LED and backlight do not use
 struct Note { uint16_t hz, ms; };
 static const Note TUNES[][7] = {
@@ -48,4 +49,9 @@ void play(Tune t) {
 void poll(uint32_t now) {
   if (cur && (int32_t)(now - until) >= 0) { cur++; note(now); }
 }
+#else  // no speaker; GPIO 26 is the flash on an ESP32-S3
+void set(bool, uint8_t) {}
+void play(Tune) {}
+void poll(uint32_t) {}
+#endif
 }  // namespace sound

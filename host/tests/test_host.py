@@ -492,13 +492,15 @@ def test_setup_and_flashing(tmp_path, monkeypatch):
     calls = tmp_path / "calls"
     tool.write_text(
         "import sys, time\n"
-        f"open({str(calls)!r}, 'a').write(sys.argv[2] + ' ')\n"
         "if sys.argv[1] == 'busy': sys.exit(\"could not open port 'COM9': PermissionError(13)\")\n"
+        "if sys.argv[2] == 'chip': print('Chip is ' + ('ESP32-C3' if sys.argv[1] == 'c3' else 'ESP32-S3 (QFN56)')); sys.exit()\n"
+        f"open({str(calls)!r}, 'a').write(' '.join(sys.argv[2:]) + ' ')\n"
         "print('Writing at 0x00001000... (100 %)', flush=True); time.sleep(.3)\n"
         "print('Writing at 0x00010000... (40 %)', flush=True); time.sleep(1)\n"
         "sys.exit(sys.argv[1] == 'flaky' and sys.argv[2] == '460800')\n")
     how = ["ok"]
-    monkeypatch.setattr(flash, "command", lambda port, baud: [sys.executable, str(tool), how[0], str(baud)])
+    monkeypatch.setattr(flash, "esptool", lambda port, *args: [sys.executable, str(tool), how[0], "chip"])
+    monkeypatch.setattr(flash, "command", lambda port, baud, chip, before: [sys.executable, str(tool), how[0], str(baud), chip])
     monkeypatch.setattr(flash, "version", lambda: "9.9.9")
     monkeypatch.setattr(flash, "ports", lambda: [{"port": "COM9", "name": "USB"}])
 
@@ -535,10 +537,14 @@ def test_setup_and_flashing(tmp_path, monkeypatch):
         assert (await ui("POST", "/flash", {"port": "COM9"}))[0] == 409
         f, pct = await finished()
         assert f == {"on": False, "pct": 100, "error": ""} and 40 in pct
-        assert calls.read_text() == "460800 "
+        assert calls.read_text() == "460800 esp32s3 "
         how[0] = "flaky"  # a bad cable: tried again, slower
         await ui("POST", "/flash", {"port": "COM9"})
-        assert (await finished())[0]["error"] == "" and calls.read_text().endswith("460800 115200 ")
+        assert (await finished())[0]["error"] == "" and calls.read_text().endswith("460800 esp32s3 115200 esp32s3 ")
+        how[0] = "c3"  # nothing is written to a chip there is no image for
+        before = calls.read_text()
+        await ui("POST", "/flash", {"port": "COM9"})
+        assert "another kind of chip" in (await finished())[0]["error"] and calls.read_text() == before
         how[0] = "busy"
         await ui("POST", "/flash", {"port": "COM9"})
         assert "another program" in (await finished())[0]["error"]
@@ -562,8 +568,19 @@ def test_older_installs_skip_setup(tmp_path, monkeypatch):
 
 def test_board_names_match_the_firmware():
     import re
-    src = (Path(__file__).resolve().parents[2] / "firmware/src/display.cpp").read_text("utf-8")
-    assert [n for n in re.findall(r'^    \{"(\w+)", Panel::', src, re.M) if n != "TEST320"] == list(config.BOARDS)
+    for file, boards in (("display.cpp", config.BOARDS), ("display_s3.cpp", config.S3_BOARDS)):
+        src = (Path(__file__).resolve().parents[2] / "firmware/src" / file).read_text("utf-8")
+        assert [n for n in re.findall(r'^    \{"(\w+)", Panel::', src, re.M) if n != "TEST320"] == list(boards)
+
+
+def test_the_image_fits_the_chip():
+    assert flash.chip_in("Chip is ESP32-D0WD-V3 (revision v3.1)") == "esp32"
+    assert flash.chip_in("Chip is ESP32-S3 (QFN56) (revision v0.2)") == "esp32s3"
+    for other in ("Chip is ESP32-S2", "Chip is ESP32-C3 (QFN32)", "Chip is ESP32-C6", "A fatal error occurred"):
+        assert flash.chip_in(other) == ""
+    old, new = flash.command("COM5", 460800), flash.command("COM6", 460800, "esp32s3")
+    assert old[old.index("-z") + 1] == "0x1000" and new[new.index("-z") + 1] == "0x0"
+    assert not any("s3" in Path(p).parts for p in old) and str(flash.FIRMWARE / "s3" / "firmware.bin") in new
 
 
 def test_choosing_the_board():

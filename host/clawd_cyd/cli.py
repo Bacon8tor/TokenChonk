@@ -202,6 +202,8 @@ def cmd_status(a):
         print(f"Problem: {s['error']}")
     if b:
         print(f"Board:   Clawd-{b.get('id')}, {b.get('board') or 'older firmware'}, firmware {b.get('fw')}, WiFi {b.get('wifi')}")
+        if b.get("touch") == "none":
+            print("Touch:   this screen has none, so permission prompts are answered on the PC")
         if b.get("ready") is False:
             print("Touch:   off until you tap the crosses: clawd calibrate")
     print(f"Showing: {st['p']}: {st['l']} {st['d']}".rstrip())
@@ -342,7 +344,7 @@ def cmd_board(a):
     if not a.name:
         b = call("/hello")
         print(f"This is a {b.get('board', '?')}" + {True: ", found by itself", False: ", as you chose"}.get(b.get("auto"), ""))
-        return print("\n".join(["Choose with: clawd board NAME", *(f"  {k:12} {v}" for k, v in {"auto": "find out by itself", **config.BOARDS}.items())]))
+        return print("\n".join(["Choose with: clawd board NAME", *(f"  {k:12} {v}" for k, v in {"auto": "find out by itself", **config.boards_for(b)}.items())]))
     call("/board", {"t": "board", "v": "" if a.name == "auto" else a.name, "c": a.invert + 2 * a.swap_colors + 4 * a.mirror})
     print("Saved. The board is restarting.")
 
@@ -474,7 +476,7 @@ def main(argv=None):
     q.add_argument("what", choices=["setup", "buttons", "alert", "off"])
     q.add_argument("args", nargs="*")
     q = add("board", cmd_board, "show or choose the board type (needs USB)")
-    q.add_argument("name", nargs="?", choices=["auto", *config.BOARDS])
+    q.add_argument("name", nargs="?", choices=["auto", *config.ALL_BOARDS])
     q.add_argument("--invert", action="store_true", help="if the colors look like a negative")
     q.add_argument("--swap-colors", action="store_true", help="if red and blue are swapped")
     q.add_argument("--mirror", action="store_true", help="if the picture is mirrored")

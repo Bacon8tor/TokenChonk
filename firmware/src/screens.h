@@ -9,6 +9,7 @@ extern Extras extras;
 extern SessionCard peers[6];
 extern int peerCount;
 extern bool footerDirty;
+extern bool hasTouch;
 extern bool touchReady;  // false: taps cannot be trusted yet, so the prompt offers no buttons
 
 void begin(void (*emit)(const char* body), void (*flip)());

@@ -160,13 +160,13 @@ void draw(lgfx::LGFX_Sprite& s, uint32_t t, bool clock) {
       int tw = (t / 350 + i * 7) % 23;  // now and then one twinkles
       s.fillRect(x, y, i % 5 ? 2 : 4, i % 5 ? 2 : 4, tw == 0 ? BG : i % 3 ? GREY : CREAM);
     }
-    int mx = S(clock ? 440 : 404);
+    int mx = S(clock ? (ui::round ? 424 : 440) : 404);
     s.fillCircle(mx, S(36), S(18), CREAM);
     s.fillCircle(mx + S(8), S(30), S(16), BG);  // crescent
   } else {
     float k = (hour - 6) / 13.4f;  // sun crosses the sky over the day
     int x = S(40 + 400 * k), y = S(92 - 66 * sinf(k * 3.1416f));
-    if (clock) x = S(42), y = S(40);
+    if (clock) x = S(ui::round ? 62 : 42), y = S(40);
     s.fillCircle(x, y, S(16), YELLOW);
     for (int i = 0; i < 8; i++) {
       float a = i * 0.7854f + t / 9000.0f;

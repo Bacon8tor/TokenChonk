@@ -1,6 +1,6 @@
 # TokenChonk
 
-A desk buddy for Claude Code on a 3.5" ESP32 Cheap Yellow Display. He eats tokens and gets chonky:
+A desk buddy for Claude Code on an ESP32 Cheap Yellow Display or a round Waveshare screen. He eats tokens and gets chonky:
 the pet, Clawd, acts out what Claude is doing and **gets fatter as the context window fills up**. When Claude compacts,
 he hits the treadmill and slims down. Works from Windows or Linux over USB, WiFi or Bluetooth.
 
@@ -23,7 +23,7 @@ Captured from the board, showing demo data. He gets fatter from one to the next,
 ## Set up on Windows
 
 You need a "Cheap Yellow Display", a touchscreen board with an ESP32, from the list under [Boards](#boards),
-and a USB cable that carries data. The ESP32-3248S035C is the only one tried so far.
+and a USB cable that carries data. The ones marked confirmed there have been tried.
 
 1. Open `TokenChonk-Setup-<version>.exe`. The app is not signed, so Windows may say it protected your PC:
    choose **More info**, then **Run anyway**, if you trust where you got it.
@@ -39,7 +39,7 @@ its hooks out of Claude. Your TokenChonk settings stay in `.clawd-cyd` in your u
 ## Set up from source, or on Linux
 
 1. **Flash the board** (needs [PlatformIO](https://platformio.org/install/cli)), with it on USB:
-   `pio run -d firmware -t upload`
+   `pio run -d firmware -e cyd35 -t upload`, or `-e round480` for the round Waveshare screens
 2. **Install the host tool.**
    Windows: `powershell -ExecutionPolicy Bypass -File setup.ps1`
    Linux: `sh setup.sh`
@@ -146,7 +146,7 @@ details are only accepted over USB, and are stored unencrypted on the board.
 
 ## Boards
 
-One firmware fits all of these. It works out which board it is on when it starts.
+There is one firmware for the plain ESP32 boards and one for the round ESP32-S3 screens. Each works out which board it is on when it starts.
 
 | Board | Screen | State |
 |---|---|---|
@@ -157,13 +157,18 @@ One firmware fits all of these. It works out which board it is on when it starts
 | ESP32-2432S028R with two USB ports (v3) | 2.8", 320x240, ST7789 | built, untested |
 | Guition JC2432W328C | 2.8", 320x240, ST7789 | built, untested |
 | ESP32-2432S032C, R | 3.2", 320x240, ST7789 | built, untested |
+| Waveshare ESP32-S3-LCD-Driver-Board, 2.8" round, no touch | 480x480, ST7701 | confirmed on hardware (picture and USB) |
+| the same with touch, or with the 2.1" round screen | 480x480, ST7701 | built, untested |
 
-Boards with an ESP32-S3 or C3 (most 4.3" and larger ones) do not work yet.
+Other boards with an ESP32-S3 or C3 (most 4.3" and larger ones) do not work yet.
 
 - **Blank or wrong picture?** Choose the board on the setup page or in the control panel, or run
   `clawd board` to see the names and `clawd board NAME` to choose. The 3.2" is the most likely to need it.
   For wrong colors or a mirrored picture add `--invert`, `--swap-colors` or `--mirror`. `clawd board auto`
   undoes the choice. This needs USB.
+- **No touch?** The round screens are sold without it too. Then he shows everything, but permission prompts are
+  answered on the computer, and there is no menu or swiping. Without touch a round screen is taken for the 2.8";
+  for a 2.1" run `clawd board ROUND21`. The driver board has no light or speaker that TokenChonk uses.
 - **Touch:** every board except the 3248S035C asks you to tap five crosses the first time. Until that is done
   it ignores touches and shows permission prompts without buttons. `clawd calibrate` starts it again.
 

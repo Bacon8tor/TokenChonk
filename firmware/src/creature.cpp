@@ -9,6 +9,7 @@ void applyPalette(lgfx::LGFX_Sprite& s) {
                                    0x5E5B55, 0x7FC46B, 0x4A86C8, 0xE0483E, 0xF2C14E, 0xF08AA0, 0x7A5238, 0x292829};
   s.createPalette();
   for (int i = 0; i < 16; i++) s.setPaletteColor(i, (rgb[i] >> 16) & 255, (rgb[i] >> 8) & 255, rgb[i] & 255);
+  if (ui::round) s.setPaletteColor(PANEL, 0, 0, 0);  // melts into the edge of the glass
 }
 
 static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }

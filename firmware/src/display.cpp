@@ -2,6 +2,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+#ifndef CONFIG_IDF_TARGET_ESP32S3
+
 static const int SCLK = 14, MOSI_ = 13, MISO_ = 12, CS = 15, DC = 2;
 
 // Panel settings follow LovyanGFX's own detection (2.8", Guition) and openHASP's board files (2.4", 3.2").
@@ -17,14 +19,6 @@ const Board BOARDS[] = {
 #endif
 };
 const int BOARD_COUNT = sizeof BOARDS / sizeof *BOARDS;
-
-const Board* findBoard(const char* name) {
-  for (const Board& b : BOARDS)
-    if (!strcmp(b.name, name)) return &b;
-  return nullptr;
-}
-
-const char* touchName(Touch t) { return t == Touch::GT911 ? "GT911" : t == Touch::CST816 ? "CST816" : "XPT2046"; }
 
 // ---- slow SPI by hand, before the display driver owns the pins ----
 static uint32_t shift(int clk, int out, int in, uint32_t v, int bits) {
@@ -201,3 +195,12 @@ void CydDisplay::setup(const Board& b, Touch touch, uint8_t fixes) {
   }
   setPanel(p);
 }
+#endif
+
+const Board* findBoard(const char* name) {
+  for (int i = 0; i < BOARD_COUNT; i++)
+    if (!strcmp(BOARDS[i].name, name)) return &BOARDS[i];
+  return nullptr;
+}
+
+const char* touchName(Touch t) { return t == Touch::GT911 ? "GT911" : t == Touch::CST816 ? "CST816" : t == Touch::NONE ? "none" : "XPT2046"; }

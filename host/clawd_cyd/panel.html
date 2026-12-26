@@ -229,14 +229,17 @@ function show() {
   for (const n of ["", "2"]) {
     const usb = S.link === "usb";
     $("model" + n).hidden = !b.board; if (!b.board) continue;
-    if (!$("kind" + n).options.length) {
+    const kinds = Object.keys(P.boards).join();
+    if ($("kind" + n).dataset.kinds !== kinds) {
+      $("kind" + n).dataset.kinds = kinds;
       $("kind" + n).replaceChildren(...[["", "Found by itself"], ...Object.entries(P.boards)].map(([v, t]) => { const o = el("option", t); o.value = v; return o; }));
       $("fix" + n).replaceChildren(...[...Array(8).keys()].map(i => { const o = el("option", ["Inverted", "Red and blue swapped", "Mirrored"].filter((_, k) => i >> k & 1).join(", ") || "Normal"); o.value = i; return o; }));
     }
     $("kind" + n).disabled = $("fix" + n).disabled = !usb;
     if ("auto" in b) { put("kind" + n, b.auto ? "" : b.board); put("fix" + n, b.fix || 0); }
     $("kind" + n).options[0].textContent = "Found by itself" + (b.auto ? ": " + b.board : "");
-    $("touch" + n).textContent = b.ready ? "Touch is ready" : "Touch is off until you tap the crosses";
+    $("cal" + n).hidden = b.touch === "none";
+    $("touch" + n).textContent = b.touch === "none" ? "This screen has no touch. Answer permission prompts on this computer." : b.ready ? "Touch is ready" : "Touch is off until you tap the crosses";
   }
   const upd = P.fw && b.fw && older(b.fw, P.fw);
   $("fwnote").textContent = upd ? "Clawd " + P.fw + " is ready for this board" : "New board, or trouble with this one?";

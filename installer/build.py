@@ -53,17 +53,17 @@ def icon(path: Path):
 
 def firmware(out: Path, skip_build: bool):
     home = Path.home() / ".platformio"
-    build = home / "workspaces/clawd-cyd/build/cyd35"
     if not skip_build:
-        run(find("PlatformIO", shutil.which("pio"), home / "penv/Scripts/pio.exe"), "run", "-d", ROOT / "firmware", "-e", "cyd35")
+        run(find("PlatformIO", shutil.which("pio"), home / "penv/Scripts/pio.exe"), "run", "-d", ROOT / "firmware", "-e", "cyd35", "-e", "round480")
     version = re.search(r'#define FW_VERSION "([\d.]+)"', (ROOT / "firmware/src/main.cpp").read_text("utf-8"))[1]
-    image = (build / "firmware.bin").read_bytes()
-    if version.encode() + b"\0" not in image:
-        sys.exit("firmware.bin is not the version in the source; build it again")
-    out.mkdir(parents=True)
-    for name in ("bootloader.bin", "partitions.bin", "firmware.bin"):
-        shutil.copy2(build / name, out)
-    shutil.copy2(home / "packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin", out)
+    for env, folder in (("cyd35", out), ("round480", out / "s3")):  # the folders in flash.py's CHIPS
+        build = home / "workspaces/clawd-cyd/build" / env
+        if version.encode() + b"\0" not in (build / "firmware.bin").read_bytes():
+            sys.exit(f"{env} is not the version in the source; build it again")
+        folder.mkdir(parents=True)
+        for name in ("bootloader.bin", "partitions.bin", "firmware.bin"):
+            shutil.copy2(build / name, folder)
+        shutil.copy2(home / "packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin", folder)
     (out / "version.txt").write_text(version, "utf-8")
 
 

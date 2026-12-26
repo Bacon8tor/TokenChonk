@@ -13,7 +13,7 @@
 #include "state.h"
 #include "touch.h"
 
-#define FW_VERSION "1.3.0"
+#define FW_VERSION "1.4.0"
 static const int LED_R = 4, LED_G = 16, LED_B = 17;  // active low
 static const uint32_t LINK_TIMEOUT = 15000;
 
@@ -64,7 +64,9 @@ static void updateBright(uint32_t now) {
 }
 
 static void led(uint8_t r, uint8_t g, uint8_t b) {
+#ifdef HAS_LED_SOUND_LDR
   ledcWrite(0, 255 - r); ledcWrite(1, 255 - g); ledcWrite(2, 255 - b);
+#endif
 }
 
 static void updateLed(uint32_t now) {
@@ -100,8 +102,86 @@ static String span(uint16_t min) {
 
 static uint8_t heat(int pct) { return pct < 55 ? GREEN : pct < 80 ? YELLOW : RED; }
 
+static void centred(const String& s, int y, uint8_t c) {
+  hud.setTextDatum(lgfx::middle_center);
+  hud.setTextColor(c);
+  hud.drawString(s, ui::W / 2, y);
+}
+
+static void meter(int x, int y, int w, int pct) {
+  hud.fillRoundRect(x, y - 5, w, 10, 4, GREY_D);
+  if (pct) hud.fillRoundRect(x, y - 5, max(8, pct * w / 100), 10, 4, heat(pct));
+}
+
+// Round glass: everything is centred, and shorter towards the top and bottom.
+static void roundHeader() {
+  hud.fillScreen(PANEL);
+  hud.setFont(&fonts::FreeSansBold9pt7b);
+  String s = clockText;
+  if (extras.temp[0]) s = String(extras.temp) + (s.length() ? "    " : "") + s;
+  centred(s, 32, GREY);
+  if (screens::peerCount > 1) {
+    int at = 0;
+    for (int i = 0; i < screens::peerCount; i++)
+      if (!strcmp(screens::peers[i].id, state.id)) at = i;
+    centred("< " + String(at + 1) + " of " + String(screens::peerCount) + " >", 85, GREY);
+  }
+  hud.setFont(&fonts::FreeSansBold12pt7b);
+  s = fit(state.project, 270);
+  int w = hud.textWidth(s);
+  centred(s, 60, CREAM);
+  hud.fillCircle(ui::W / 2 - w / 2 - 14, 60, 4, via == VIA_NONE ? GREY_D : GREEN);
+}
+
+static void roundLimits(int y, bool left) {
+  hud.setTextDatum(lgfx::middle_left);
+  for (int i = 0; i < 2; i++) {
+    int pct = i ? extras.used7 : extras.used5;
+    if (left) {  // a line each, with the time until it resets
+      int at = y + i * 24;
+      hud.setTextColor(GREY);
+      hud.drawString(i ? "Week" : "5 hours", 104, at);
+      meter(172, at, 80, pct);
+      hud.setTextColor(CREAM);
+      hud.drawString(String(pct) + "%, " + span(i ? extras.left7 : extras.left5) + " left", 262, at);
+    } else {
+      int x = i ? 248 : 140;
+      hud.setTextColor(GREY);
+      hud.drawString(i ? "wk" : "5h", x, y);
+      meter(x + 28, y, 60, pct);
+    }
+  }
+}
+
+static void roundFooter() {
+  float f = state.full ? min(1.0f, (float)state.used / state.full) : 0;
+  int pct = lroundf(f * 100);
+  hud.fillScreen(PANEL);
+  if (state.mood == Mood::Sleep && extras.level && via != VIA_NONE) {  // the recap
+    hud.setFont(&fonts::FreeSansBold9pt7b);
+    centred("Today    Level " + String(extras.level), 20, YELLOW);
+    hud.setFont(&fonts::FreeSans9pt7b);
+    centred(String(extras.tasks) + (extras.tasks == 1 ? " task,  " : " tasks,  ") + span(extras.minutes) + " of work,  peak " + extras.peak + "%", 44, CREAM);
+    if (extras.limits) return roundLimits(72, true);
+    centred("Context " + String(pct) + "%", 70, GREY);
+    return meter(140, 92, 200, pct);
+  }
+  hud.setFont(&fonts::FreeSansBold12pt7b);
+  centred(fit(state.label, 380), 20, state.mood == Mood::Wait ? YELLOW : state.mood == Mood::Error ? RED : CLAY_L);
+  hud.setFont(&fonts::FreeSans9pt7b);
+  centred(fit(state.detail, 360), 45, GREY);
+  hud.fillRoundRect(80, 60, 320, 12, 4, GREY_D);
+  if (pct) hud.fillRoundRect(80, 60, max(8, (int)lroundf(320 * f)), 12, 4, heat(pct));
+  hud.setFont(&fonts::FreeSansBold9pt7b);
+  centred(String(physique(f)) + "   " + String(pct) + "%", 88, heat(pct));
+  hud.setFont(&fonts::FreeSans9pt7b);
+  centred(kilo(state.used) + " / " + kilo(state.full), 109, CREAM);
+  if (extras.limits) roundLimits(130, false);
+}
+
 // Header and footer share one sprite to save RAM.
 static void paintHeader() {
+  if (ui::round) return roundHeader();
   hud.setTextDatum(lgfx::middle_left);
   hud.fillScreen(PANEL);
   hud.setFont(&fonts::FreeSansBold9pt7b);
@@ -159,6 +239,7 @@ static void paintRecap() {
 
 static void paintFooter() {
   if (screens::page() != Page::Pet) return screens::footer(hud);
+  if (ui::round) return roundFooter();
   if (state.mood == Mood::Sleep && extras.level && via != VIA_NONE) return paintRecap();
   hud.setTextDatum(lgfx::middle_left);
   hud.fillScreen(PANEL);
@@ -265,7 +346,7 @@ static void sendShot() {
 static void setFlip(uint8_t f) {
   flip = f & 1;
   saved.putUChar("flip", flip);
-  lcd.setRotation(flip ? 3 : 1);
+  lcd.setRotation(ui::turn(flip));
   hudDirty = true;
   if (!touch::calibrating()) pushStage(true);
 }
@@ -279,7 +360,10 @@ static void sendHello(Via v, int slot) {
   d["wifi"] = wifiStatus();
   d["paired"] = hasPairKey();
   d["board"] = hw.board->name;
-  d["ready"] = touch::trusted();  // false: taps are off until it was calibrated
+  d["chip"] = CLAWD_CHIP;
+  d["bright"] = baseBright;
+  if (touch::present()) d["ready"] = touch::trusted();  // false: taps are off until it was calibrated
+  else d["touch"] = "none";
   if (touch::calibrating()) d["cal"] = true;
   if (v == VIA_USB) {
     d["auto"] = autoBoard;
@@ -288,7 +372,9 @@ static void sendHello(Via v, int slot) {
     d["touch"] = touchName(hw.touch);
     d["touches"] = touches;
     d["at"] = String(touchX) + "," + touchY;
+#ifdef HAS_LED_SOUND_LDR
     d["light"] = analogRead(34);
+#endif
     d["heap"] = ESP.getFreeHeap();
     d["minheap"] = ESP.getMinFreeHeap();
     d["frame"] = frameMs;
@@ -528,8 +614,10 @@ static void drawBanner(uint32_t now) {
 void setup() {
   Serial.setRxBufferSize(2048);
   Serial.begin(115200);
+#ifdef HAS_LED_SOUND_LDR
   const int pins[3] = {LED_R, LED_G, LED_B};
   for (int i = 0; i < 3; i++) { ledcSetup(i, 5000, 8); ledcAttachPin(pins[i], i); }
+#endif
   led(0, 0, 0);
 
   hw = detectBoard();
@@ -540,12 +628,12 @@ void setup() {
     hw.board = chosen;
     if (hw.touch != Touch::GT911 && hw.touch != Touch::CST816) hw.touch = chosen->resistive;
   }
-  ui::begin(hw.board->small);
+  ui::begin(hw.board->small, hw.board->round);
   lcd.setup(*hw.board, hw.touch, fixes);
   lcd.init();
   flip = saved.getUChar("flip", 0);
-  lcd.setRotation(flip ? 3 : 1);
-  baseBright = saved.getUChar("bright", 200);
+  lcd.setRotation(ui::turn(flip));
+  baseBright = saved.getUChar("bright", ui::round ? 90 : 200);  // the round one is far brighter
   lcd.setBrightness(baseBright);
   screens::begin(emitTap, [] { setFlip(!flip); });
 
@@ -562,6 +650,7 @@ void setup() {
   clawd.begin(&stage);
   // The only one tried on real hardware so far. List others here once Deny and Allow were pressed on them.
   touch::begin(lcd, hw.board->name, hw.touch, !strcmp(hw.board->name, "3248S035") && hw.touch == Touch::GT911 && !fixes);
+  screens::hasTouch = touch::present();
   linksBegin(onLine);
   Serial.println("{\"t\":\"boot\"}");
 }
