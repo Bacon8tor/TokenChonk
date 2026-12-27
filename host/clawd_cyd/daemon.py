@@ -7,10 +7,11 @@ import logging.handlers
 import os
 import secrets
 import shutil
+import sys
 import time
 from pathlib import Path
 
-from . import __version__, badges, config, demo, flash, links, outside, prompts, secure, stats
+from . import __version__, badges, config, demo, flash, links, outside, prompts, secure, stats, tray
 from .sessions import WORKING, Tracker
 
 log = logging.getLogger("clawd")
@@ -49,7 +50,8 @@ def local_times(snap: dict) -> dict:
 
 
 class Daemon:
-    def __init__(self, cfg: dict, port=config.PORT):
+    def __init__(self, cfg: dict, port=config.PORT, icon=False):
+        self.icon = icon  # show one next to the Windows clock
         self.cfg, self.port = cfg, port
         self.stats = stats.Stats()
         self.tracker = Tracker(settings=claude_settings, full_override=cfg["full_at"], stats=self.stats)
@@ -155,7 +157,7 @@ class Daemon:
                                                           "alert": c["ha_alert"]},
                          "set": {**{k: c[k] for k in ("approve", "sound", "volume", "quiet", "dim", "bright", "outfit", "clock24")},
                                  **{k: v for k, v in (self.link.hello if self.link else {}).items() if k == "bright"}},  # each board has its own
-                         "unit": c["place"].get("unit", ""), "setup": c["setup"]}
+                         "unit": c["place"].get("unit", ""), "setup": c["setup"], "tray": self.icon}
         if method == "GET" and path == "/setup":
             return 200, await self.setup_state()
         if method != "POST":
@@ -623,6 +625,17 @@ class Daemon:
         except OSError as e:
             log.warning("stats: %s", e)
 
+    async def watch_tray(self):
+        from . import cli
+        loop = asyncio.get_running_loop()
+        icon = tray.Tray({tray.OPEN: cli.open_panel, tray.PET: cli.open_pet, tray.QUIT: lambda: loop.call_soon_threadsafe(self.stop.set)})
+        try:
+            while True:
+                icon.say(tray.describe(self.tracker.snapshot(), self.link.name if self.link else None))
+                await asyncio.sleep(2)
+        finally:
+            icon.close()
+
     async def pause(self, secs):
         """Sleep, but wake early for a hook event, a command or shutdown."""
         try:
@@ -641,6 +654,7 @@ class Daemon:
         task = asyncio.create_task(self.drive())
         stopper = asyncio.create_task(self.stop.wait())
         weather = asyncio.create_task(self.watch_weather())
+        icon = asyncio.create_task(self.watch_tray()) if self.icon else None
         await asyncio.wait({task, stopper}, return_when=asyncio.FIRST_COMPLETED)
         if self.flash_job and not self.flash_job.done():  # never leave a board half written
             await asyncio.wait({self.flash_job}, timeout=300)
@@ -648,6 +662,8 @@ class Daemon:
         self.wake.set()
         server.close()
         weather.cancel()
+        if icon:
+            icon.cancel()
         if self.demo_job:
             self.demo_job.cancel()
         for a in self.asks.values():
@@ -666,7 +682,7 @@ def run(foreground=False):
     log.addHandler(handler)
     log.setLevel(logging.INFO)
     try:
-        asyncio.run(Daemon(config.load()).run())
+        asyncio.run(Daemon(config.load(), icon=sys.platform == "win32").run())
     except KeyboardInterrupt:
         pass
     except Exception:

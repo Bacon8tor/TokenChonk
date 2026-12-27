@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from clawd_cyd import badges, cli, config, context, daemon, flash, links, outside, prompts, secure, sessions, stats
+from clawd_cyd import badges, cli, config, context, daemon, flash, links, outside, prompts, secure, sessions, stats, tray
 from clawd_cyd.sessions import Tracker
 
 
@@ -701,3 +701,23 @@ def test_choosing_the_board():
         with pytest.raises(links.LinkError):
             await d.route("POST", "/board", {"t": "board", "v": "2432S024"})
     asyncio.run(go())
+
+
+# ---- tray icon ------------------------------------------------------------
+def test_tray_text():
+    assert tray.describe({"l": "Thinking", "p": "my-app"}, "usb") == "Thinking, my-app\nBoard on USB"
+    assert tray.describe({"l": "Your turn", "p": ""}, None) == "Your turn\nNo board connected"
+    assert len(tray.describe({"l": "x" * 200, "p": "y" * 200}, "ble")) < 128
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_tray_icon(monkeypatch):
+    done = []
+    monkeypatch.setattr(tray.Tray, "menu", lambda self: self.act(tray.QUIT))
+    icon = tray.Tray({tray.OPEN: lambda: done.append("open"), tray.QUIT: lambda: done.append("quit")})
+    assert icon.ready.wait(5) and icon.hwnd
+    icon.say("Thinking")
+    for what in (tray.WM_LBUTTONUP, tray.WM_RBUTTONUP):
+        icon.u.PostMessageW(icon.hwnd, tray.WM_ICON, 1, what)
+    icon.close()
+    assert done == ["open", "quit"] and not icon.thread.is_alive() and icon.hwnd is None

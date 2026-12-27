@@ -9,13 +9,13 @@ is what the code does not tell you.
 
 ## State (26 Dec 2026)
 
-- Source: firmware 1.5.0 and host 1.6.0. Released: host 1.6.0 with firmware 1.5.0, and earlier ones. Other ESP32-S3 boards (4.3" and up) are a later step.
+- Source: firmware 1.5.0 and host 1.7.0. Released: host 1.7.0 with firmware 1.5.0, and earlier ones. Other ESP32-S3 boards (4.3" and up) are a later step.
 - Confirmed on a real Waveshare ESP32-S3-LCD-Driver-Board with the 2.8" round screen without touch (ROUND28):
   detection, picture, colours, USB, being flashed by `flash.py`. Not tried on it: WiFi, Bluetooth.
 - Confirmed on a real 3248S035C with firmware 1.4.0 and host 1.5.0: being flashed by `flash.py`, detection, USB,
   WiFi on a real network (briefly), touch, the drawing, Allow and Deny on a test prompt. Bluetooth was confirmed with 1.2.0 only.
-- Confirmed on that 3248S035C with firmware 1.5.0: USB, and the drawing of the test, push, search, mood, timer and badge screens.
-  Not tried on a board: the falling tokens game by touch, WiFi with 1.5.0, and installing from the web page (`web/`).
+- Confirmed on that 3248S035C with firmware 1.5.0: USB, WiFi, and the drawing of the test, push, search, mood, timer and badge screens.
+  Not tried on a board: the falling tokens game by touch, and installing from the web page (`web/`).
 - On 26 Dec the 3248S035C did not enter flashing mode from the reset lines (it kept booting normally); holding BOOT worked.
 - The 320x240 pages and the calibration have only run in a PC simulation.
 - Built, never tried on hardware: the round 2.1" (ROUND21), any round screen with touch, 3248S035R, 2432S024 C/R, 2432S028R, 2432S028R v3, JC2432W328C, 2432S032 C/R.
@@ -36,6 +36,8 @@ is what the code does not tell you.
   path refuses any Origin. Never return `ha_token` or `key`, and never let the panel answer permission prompts.
 - `flash.py` asks the board for its chip, then writes the bundled firmware for it (`firmware/`, or `firmware/s3/`) with esptool, only in installer builds: `clawd_cyd/firmware/` does not
   exist in the source, so a source install says it has none. The setup page is in `panel.html` too.
+- `tray.py` is the Windows tray icon: ctypes only, on its own thread inside the daemon. Closing the panel never stopped the daemon; the icon shows that it runs.
+  It also draws the icon that `installer/build.py` uses.
 - `badges.py` has the badge names and rules; `stats.py` counts and gives XP. Task times go to the board as local seconds (`daemon.local_times`).
 - `web/build_wasm.py` compiles the real firmware to `host/clawd_cyd/clawd.wasm` (needs `pip install ziglang==0.17.1`), with stand-ins for the board in `web/sim`.
   `clawd.js` runs it, in `pet.html` (`/pet`), the panel and the flashing site. Run it after every firmware change; a test compares only the version.

@@ -81,6 +81,10 @@ screen, connection, WiFi, weather and Home Assistant. `clawd gui --shortcut` put
 desktop (on Linux, in the app menu). It uses Edge or Chrome for a plain window if you have one,
 otherwise your normal browser. It works only on this computer, and other websites cannot use it.
 
+You can close the window: Clawd keeps running. On Windows his icon sits next to the clock (Windows 11 may put it
+behind the **^** arrow; drag it out to keep it in view). Hover to see what Claude is doing, click to open the control panel, and
+right-click for on-screen Clawd or **Quit**. After Quit he comes back with your next Claude session, or when you open TokenChonk.
+
 ## Going wireless
 
 Plug the board in by USB once. That pairs it, by giving it a secret key that WiFi and

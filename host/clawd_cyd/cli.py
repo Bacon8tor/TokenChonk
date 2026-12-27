@@ -14,7 +14,7 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-from . import config, demo, outside, stats
+from . import config, demo, outside, stats, tray
 
 SETTINGS = Path.home() / ".claude" / "settings.json"
 URL = f"http://127.0.0.1:{config.PORT}"
@@ -376,6 +376,14 @@ def app_window(url: str, size="1080,860"):
         webbrowser.open(url)
 
 
+def open_panel():
+    tray.to_front("TokenChonk") or app_window(URL + "/")  # the page titles
+
+
+def open_pet():
+    tray.to_front("Clawd") or app_window(URL + "/pet", "500,370")
+
+
 def shortcut() -> Path:
     if sys.platform != "win32":
         f = Path.home() / ".local/share/applications/tokenchonk.desktop"
@@ -397,12 +405,12 @@ def cmd_gui(a):
     if a.shortcut:
         return print(f"Created {shortcut()}")
     need_daemon()
-    app_window(URL + "/")
+    open_panel()
 
 
 def cmd_pet(a):
     need_daemon()
-    app_window(URL + "/pet", "500,370")
+    open_pet()
 
 
 def cmd_start(a):

@@ -12,10 +12,12 @@ import sys
 import tempfile
 import urllib.request
 import zipfile
-import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "host"))
+from clawd_cyd import tray  # noqa: E402
+
 PY = "3.13.17"
 PY_SHA = "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38"
 
@@ -30,20 +32,8 @@ def find(what, *places):
 
 
 def icon(path: Path):
-    """Clawd on a 16 by 16 grid, at the sizes Windows asks for."""
-    def pixel(x, y):
-        if x in (5, 10) and y in (5, 6):
-            return b"\x08\x08\x08\xff"
-        body = 3 <= y <= 10 and 3 <= x <= 12 or 5 <= y <= 7 and 1 <= x <= 14 or y in (11, 12) and x in (4, 5, 10, 11)
-        return b"\xd9\x77\x57\xff" if body else bytes(4)
-
-    def png(k):
-        def chunk(kind, data):
-            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-        rows = b"".join((b"\0" + b"".join(pixel(x, y) * k for x in range(16))) * k for y in range(16))
-        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 16 * k, 16 * k, 8, 6, 0, 0, 0))
-                + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
-    images = [(16 * k, png(k)) for k in (1, 2, 3, 4, 16)]
+    """Clawd at the sizes Windows asks for."""
+    images = [(16 * k, tray.png(k)) for k in (1, 2, 3, 4, 16)]
     at, head, data = 6 + 16 * len(images), struct.pack("<HHH", 0, 1, len(images)), b""
     for size, d in images:
         head += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(d), at + len(data))

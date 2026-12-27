@@ -158,6 +158,7 @@ label.f{display:block;margin-top:10px}label.f span{display:block;font-size:13px;
 
 <section class="card"><h2>Claude Code</h2>
   <div class="row"><label for="hooked">Follow my Claude sessions<div class="soft small">Adds or removes the hooks in Claude's settings</div></label><input id="hooked" class="sw" type="checkbox" role="switch"></div></section>
+<p id="tray" class="wide soft small" hidden>You can close this window. Clawd keeps running, and his icon next to the clock opens it again.</p>
 </main>
 <div id="toast" role="status"></div>
 
@@ -219,6 +220,7 @@ function show() {
     }));
     if (focus) $("sessions").querySelector(`[data-sid="${CSS.escape(focus)}"]`)?.focus();
   }
+  $("tray").hidden = !S.tray;
   $("nosess").hidden = S.sessions.length > 0; $("auto").hidden = S.sessions.length < 2;
 
   $("lv").textContent = "Level " + x.lv + ", " + x.xp + "% to the next"; bar("lvbar", x.xp, true);
