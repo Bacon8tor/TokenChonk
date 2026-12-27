@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self' 'wasm-unsafe-eval';style-src 'self' 'unsafe-inline';img-src 'self' data:;connect-src 'self';base-uri 'none';form-action 'none'">
+<title>TokenChonk: a desk pet for Claude Code</title>
+<meta name="description" content="Clawd shows what Claude Code is doing, and gets fatter as the context fills. Try him here, then install him on a cheap ESP32 screen from this page.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23D97757' d='M3 3h10v2h2v3h-2v3h-1v2h-2v-2H6v2H4v-2H3V8H1V5h2z'/%3E%3Cpath d='M5 5h1v2H5zM10 5h1v2h-1z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header><strong>TokenChonk</strong><nav><a href="#install">Install</a><a href="#boards">Boards</a><a href="https://github.com/Bacon8tor/TokenChonk">GitHub</a></nav></header>
+<main>
+<section class="hero">
+  <div>
+    <h1>He eats your tokens so you can see them go.</h1>
+    <p class="lead">Clawd sits on a small screen on your desk and shows what Claude Code is doing. The fuller the context, the fatter he gets.</p>
+    <p><a class="go" href="#install">Install him on a board</a></p>
+  </div>
+  <figure>
+    <canvas id="pet" width="480" height="320" role="img" aria-label="Clawd, running live"></canvas>
+    <figcaption>This is the real thing, running in your browser. Poke him, or hold for a second to open his menu and play a game.</figcaption>
+  </figure>
+</section>
+
+<section class="play" aria-label="Try him">
+  <fieldset><legend>Claude is</legend><div id="moods"></div></fieldset>
+  <label for="fat">Context used: <output id="pct" for="fat">30%</output></label>
+  <input type="range" id="fat" min="1" max="99" value="30">
+</section>
+
+<section id="install">
+  <h2>Install from this page</h2>
+  <ol>
+    <li><h3>Plug the board into this computer</h3>
+      <p>Use a USB cable that carries data; many charging cables do not. A round Waveshare board needs its side switch on UART.</p></li>
+    <li><h3>Put the firmware on it</h3>
+      <p>The page finds out which chip you have and picks the right firmware. In the list, choose the port named CH340, CP2102 or USB Serial. It takes about a minute.</p>
+      <esp-web-install-button manifest="manifest.json">
+        <button class="go" slot="activate">Connect and install version 1.5.0</button>
+        <p class="stop" slot="unsupported">This browser cannot reach USB devices. Open the page in Chrome or Edge on a computer.</p>
+        <p class="stop" slot="not-allowed">Installing only works on a secure (https) page.</p>
+      </esp-web-install-button>
+      <details><summary>It does not work</summary>
+        <ul>
+          <li>No port in the list: try another cable. On Windows you may need the <a href="https://www.wch-ic.com/downloads/CH341SER_EXE.html">CH340</a> or <a href="https://www.silabs.com/developer-tools/usb-to-uart-bridge-vcp-drivers">CP210x</a> driver.</li>
+          <li>Port is busy: quit TokenChonk (<code>clawd stop</code>), the Arduino program or a serial monitor, then try again.</li>
+          <li>It cannot connect: hold the board's BOOT button, press Install, and let go when the bar moves.</li>
+          <li>Updating a board that already works: leave "Erase device" off, so it keeps its settings.</li>
+        </ul></details></li>
+    <li><h3>Connect him to Claude Code</h3>
+      <p>The board needs a small program on your computer that tells it what Claude is doing. <a href="https://github.com/Bacon8tor/TokenChonk/releases/latest">Download it for Windows</a>, run it, and follow the setup page. On Linux, <a href="https://github.com/Bacon8tor/TokenChonk#set-up-from-source-or-on-linux">set it up from source</a>.</p>
+      <p>Only the project name and a short status go to the board. This page sends nothing anywhere.</p></li>
+  </ol>
+</section>
+
+<section id="boards">
+  <h2>Boards</h2>
+  <p>Two boards are tested. The others are built for but nobody has tried them yet, so expect to be the first.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Board</th><th>Screen</th><th>State</th></tr></thead>
+    <tbody><tr><td>ESP32-3248S035C</td><td>3.5&quot;, 480x320, ST7796</td><td class="yes">tested, works</td></tr>
+<tr><td>ESP32-3248S035R</td><td>3.5&quot;, 480x320, ST7796</td><td class="no">built, untested</td></tr>
+<tr><td>ESP32-2432S024C, R</td><td>2.4&quot;, 320x240, ILI9341</td><td class="no">built, untested</td></tr>
+<tr><td>ESP32-2432S028R</td><td>2.8&quot;, 320x240, ILI9341</td><td class="no">built, untested</td></tr>
+<tr><td>ESP32-2432S028R with two USB ports (v3)</td><td>2.8&quot;, 320x240, ST7789</td><td class="no">built, untested</td></tr>
+<tr><td>Guition JC2432W328C</td><td>2.8&quot;, 320x240, ST7789</td><td class="no">built, untested</td></tr>
+<tr><td>ESP32-2432S032C, R</td><td>3.2&quot;, 320x240, ST7789</td><td class="no">built, untested</td></tr>
+<tr><td>Waveshare ESP32-S3-LCD-Driver-Board, no touch</td><td>2.8&quot; round, 480x480, ST7701</td><td class="yes">tested, works (over USB)</td></tr>
+<tr><td>Waveshare ESP32-S3-LCD-Driver-Board, with touch</td><td>2.8&quot; round, 480x480, ST7701</td><td class="no">built, untested</td></tr>
+<tr><td>Waveshare ESP32-S3-LCD-Driver-Board, with or without touch</td><td>2.1&quot; round, 480x480, ST7701</td><td class="no">built, untested</td></tr></tbody>
+  </table></div>
+</section>
+</main>
+<footer><p>TokenChonk is a hobby project, not made by Anthropic. <a href="licenses.txt">Licences of the parts it uses</a>.</p></footer>
+<script src="clawd.js"></script>
+<script src="site.js"></script>
+<script type="module" src="flasher/install-button.js"></script>
+</body>
+</html>
