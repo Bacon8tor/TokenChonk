@@ -22,6 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "dist/site"
 PIO = Path.home() / ".platformio"
+REPO = "https://github.com/Bacon8tor/TokenChonk"
 FLASHER = "10.5.2"
 FLASHER_SHA512 = "i5qsHv1bnrb/9gmKEN7qIaDTMOMy6OctrgFVXStrU2s79erY2Z7IKydveNk0eDhQTarfwyR4eXspOUIF6kYawg=="
 CHIPS = [("ESP32", "cyd35", "esp32", 0x1000), ("ESP32-S3", "round480", "esp32s3", 0)]  # family, build, folder, where the bootloader goes
@@ -95,7 +96,8 @@ def main():
         shutil.copy2(a.installer, OUT)
         get = f'<a href="{html.escape(a.installer.name)}">Download it for Windows</a> ({a.installer.stat().st_size / 1e6:.0f} MB), run it, and follow the setup page.'
     else:
-        get = "Run its Windows installer, or <code>setup.sh</code> on Linux, and follow the setup page."
+        get = (f'<a href="{REPO}/releases/latest">Download it for Windows</a>, run it, and follow the setup page. '
+               f'On Linux, <a href="{REPO}#set-up-from-source-or-on-linux">set it up from source</a>.')
     page = (OUT / "index.html").read_text("utf-8")
     for k, v in (("%VERSION%", version), ("%BOARDS%", boards()), ("%DOWNLOAD%", get)):
         assert k in page

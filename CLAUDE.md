@@ -41,6 +41,7 @@ is what the code does not tell you.
   `clawd.js` runs it, in `pet.html` (`/pet`), the panel and the flashing site. Run it after every firmware change; a test compares only the version.
   It has no key, so it cannot show permission prompts. Taps from it pass the `PET_TAPS` list in `daemon.py`; never add `answer`.
 - `web/build_site.py` makes `dist/site`, the page that flashes from a browser, with ESP Web Tools. Its board list comes from the README table.
+  The live copy is the `gh-pages` branch (https://bacon8tor.github.io/TokenChonk/); it holds only that folder, so build and push it again after a firmware release.
 - `installer/`: `build.py` makes `dist/TokenChonk-Setup-*.exe` from Python's embeddable package and Inno Setup.
   esptool is GPL, so keep it a separate program (`python -m esptool`), never imported.
 - `secure.py` and `secure.cpp` must match byte for byte.

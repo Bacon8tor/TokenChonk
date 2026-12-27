@@ -60,10 +60,12 @@ its hooks out of Claude. Your TokenChonk settings stay in `.clawd-cyd` in your u
 
 ## Install from a web page
 
+**<https://bacon8tor.github.io/TokenChonk/>** puts the firmware on a board from Chrome or Edge on a computer, and lets you try Clawd first.
+
 `python web/build_site.py` makes `dist/site`, a page that puts the firmware on a board straight from Chrome or
 Edge, with nothing to install, and lets people try Clawd first. The folder stands on its own: copy it to any https host,
-such as a public repository with GitHub Pages. Add `--installer dist/TokenChonk-Setup-<version>.exe` to offer the
-Windows program there too. To look at it on this computer: `python -m http.server -d dist/site 8000`.
+such as a public repository with GitHub Pages. It links to the releases here for the
+Windows program; `--installer dist/TokenChonk-Setup-<version>.exe` puts that on the page itself. To look at it on this computer: `python -m http.server -d dist/site 8000`.
 
 ## Control panel
 
