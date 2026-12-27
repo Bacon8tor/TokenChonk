@@ -10,7 +10,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import __version__, config, demo, flash, links, outside, prompts, secure, stats
+from . import __version__, badges, config, demo, flash, links, outside, prompts, secure, stats
 from .sessions import WORKING, Tracker
 
 log = logging.getLogger("clawd")
@@ -34,6 +34,18 @@ def local_seconds() -> int:
     """Wall-clock time as if it were UTC, so the board needs no time zone data."""
     now = time.time()
     return int(now + time.localtime(now).tm_gmtoff)
+
+
+HERE = Path(__file__).parent
+PAGES = {"/": "panel.html", "/pet": "pet.html"}
+FILES = {"/clawd.js": "text/javascript; charset=utf-8", "/clawd.wasm": "application/wasm"}
+PET_TAPS = ("view", "score", "sound", "dim", "outfit")  # never an answer to a permission prompt
+
+
+def local_times(snap: dict) -> dict:
+    """The board only knows local time."""
+    off = local_seconds() - int(time.time())
+    return {**snap, **{k: snap[k] + off for k in ("b", "z") if snap.get(k)}}
 
 
 class Daemon:
@@ -63,10 +75,11 @@ class Daemon:
         self.usb_error = ""  # why the cable did not work, known before WiFi and Bluetooth are tried
         self.ports: list = []
         self.driver = (-1e9, "")
+        self.read_at = -1e9
 
     # ---- local HTTP -------------------------------------------------------
     async def serve(self, reader, writer):
-        status, body, extra = 400, {}, ""
+        status, body, extra, kind = 400, {}, "", ""
         try:
             head = (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)).decode("latin1")
             first, *rest = head.split("\r\n")
@@ -78,8 +91,11 @@ class Daemon:
             # Web pages can reach localhost too: turn away anything browser-shaped.
             if host not in ("127.0.0.1", "localhost"):
                 status = 403
-            elif path == "/" and method == "GET":
-                status, body, extra = self.page()
+            elif path in PAGES and method == "GET":
+                status, body, extra = self.page(PAGES[path])
+            elif path in FILES and method == "GET":
+                status, body, kind = 200, (HERE / path[1:]).read_bytes(), FILES[path]
+                extra = "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\n"
             elif path.startswith("/ui/"):
                 if headers.get("origin", f"http://{headers['host']}") != f"http://{headers['host']}" or not hmac.compare_digest(
                         headers.get("x-clawd", "").encode(), self.token.encode()):
@@ -102,8 +118,8 @@ class Daemon:
         except OSError:
             return writer.close()
         # Claude Code reads the reply to a hook as hook output, so it must stay empty.
-        kind = "text/html; charset=utf-8" if isinstance(body, str) else "application/json"
-        out = body.encode() if isinstance(body, str) else json.dumps(body).encode() if body else b""
+        kind = kind or ("text/html; charset=utf-8" if isinstance(body, str) else "application/json")
+        out = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body).encode() if body else b""
         try:
             writer.write(f"HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\n{extra}Content-Length: {len(out)}\r\n"
                          "Connection: close\r\n\r\n".encode() + out)
@@ -113,17 +129,19 @@ class Daemon:
         writer.close()
 
     # ---- control panel ----------------------------------------------------
-    def page(self):
+    def page(self, name):
         """Other sites cannot read this page (no CORS), frame it, or run scripts in it."""
         nonce = secrets.token_urlsafe(16)
-        html = (Path(__file__).parent / "panel.html").read_text("utf-8")
-        csp = (f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; "
+        html = (HERE / name).read_text("utf-8")
+        csp = (f"default-src 'none'; script-src 'nonce-{nonce}' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; "
                "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         head = (f"Content-Security-Policy: {csp}\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n"
                 "X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n")
         return 200, html.replace("%NONCE%", nonce).replace("%TOKEN%", self.token), head
 
     async def panel(self, method, path, body):
+        if method == "GET" and path == "/pet":
+            return 200, {"lines": await self.pet()}
         if method == "GET" and path == "/state":
             from . import cli
             c = self.cfg
@@ -132,8 +150,8 @@ class Daemon:
                 hooked = cli.without_ours(hooks) != hooks
             except (AttributeError, TypeError):
                 hooked = False
-            return 200, {**(await self.route("GET", "/status", {}))[1], "hooked": hooked, "demo": self.override is not None,
-                         "unlocks": stats.UNLOCKS, "ha": {"url": c["ha_url"], "on": bool(c["ha_token"]), "buttons": c["ha_buttons"],
+            return 200, {"pet": await self.pet(), **(await self.route("GET", "/status", {}))[1], "hooked": hooked, "demo": self.override is not None,
+                         "unlocks": stats.UNLOCKS, "badges": [[n, how, k in self.stats.d["badges"]] for k, (n, how) in badges.BADGES.items()], "ha": {"url": c["ha_url"], "on": bool(c["ha_token"]), "buttons": c["ha_buttons"],
                                                           "alert": c["ha_alert"]},
                          "set": {**{k: c[k] for k in ("approve", "sound", "volume", "quiet", "dim", "bright", "outfit", "clock24")},
                                  **{k: v for k, v in (self.link.hello if self.link else {}).items() if k == "bright"}},  # each board has its own
@@ -155,6 +173,12 @@ class Daemon:
             return await self.route("POST", path, body)
         if path == "/hello":
             return await self.route("GET", path, {})
+        if path == "/pet":
+            tap = str(body.get("tap") or "")
+            if tap.split(" ")[0] not in PET_TAPS:
+                return 400, {"error": "not from here"}
+            self.on_event(tap)
+            return 200, {"ok": True}
         if path == "/view":
             self.on_event("view " + (str(body.get("id") or "") or "auto"))
             return 200, {"ok": True}
@@ -182,6 +206,16 @@ class Daemon:
         if path == "/ha":
             return await self.panel_ha(body)
         return 404, {"error": "not found"}
+
+    async def pet(self) -> list:
+        """What a board would be sent, for the Clawd in the browser. No permission prompts, and no lights to switch."""
+        if not self.link and time.monotonic() - self.read_at > 2:  # with a board, drive() does this
+            self.read_at = time.monotonic()
+            await asyncio.to_thread(self.tracker.refresh_usage)
+        return [{**self.info(), "hb": []}, {"t": "list", "v": self.tracker.listing()}, {**self.snap(), "w": local_seconds()}]
+
+    def snap(self) -> dict:
+        return local_times({**(self.override or self.tracker.snapshot()), "h": self.cfg["clock24"]})
 
     async def setup_state(self) -> dict:
         ports = await asyncio.to_thread(flash.ports)
@@ -308,6 +342,8 @@ class Daemon:
             self.shown = "?"  # make the board clear it even if it was no longer waiting
         elif what == "view" and args:
             self.tracker.select("" if args[0] == "auto" else args[0])
+        elif what == "score" and args and args[0].isdigit() and len(args[0]) < 4:
+            self.stats.game(int(args[0]))
         elif what in ("sound", "dim"):
             self.change({what: not self.cfg[what]})
         elif what == "outfit":
@@ -352,13 +388,14 @@ class Daemon:
         t = time.localtime()
         lv, pct = stats.level(self.stats.d["xp"])
         hol, d, now = stats.holiday(t.tm_mon, t.tm_mday), self.stats.d, time.time()
-        limits = []
+        limits, got = [], d["badges"]
         for used, resets in self.limits:
             limits += [used if resets > now else 0, max(0, int(resets - now) // 60)]
         return {"t": "info", "u": limits, "wx": self.sky[0], "tp": self.sky[1], "lv": lv, "xp": pct,
                 "of": stats.hat(self.cfg["outfit"], lv, hol), "hd": hol, "rc": [d["tasks"], int(d["work"] // 60), d["peak"]],
                 "mu": not self.cfg["sound"] or config.quiet(self.cfg["quiet"], t.tm_hour), "vo": self.cfg["volume"],
-                "dm": self.cfg["dim"], "hb": [str(b["name"])[:14] for b in self.cfg["ha_buttons"][:4]]}
+                "dm": self.cfg["dim"], "hb": [str(b["name"])[:14] for b in self.cfg["ha_buttons"][:4]],
+                "bg": [len(got), len(badges.BADGES)], "bn": badges.BADGES.get(got[-1], ("",))[0] if got else "", "ds": d["days"], "gs": d["best"]}
 
     async def send_extras(self):
         for msg in (self.info(), {"t": "list", "v": self.tracker.listing()}):
@@ -551,7 +588,7 @@ class Daemon:
                 backoff = 2
                 self.note_address()
             await asyncio.to_thread(self.tracker.refresh_usage)
-            snap = {**(self.override or self.tracker.snapshot()), "h": self.cfg["clock24"]}
+            snap = self.snap()
             try:
                 if self.link.rich and self.link.taps is None:
                     async with self.lock:

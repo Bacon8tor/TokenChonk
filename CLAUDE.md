@@ -9,17 +9,19 @@ is what the code does not tell you.
 
 ## State (26 Dec 2026)
 
-- Source: firmware 1.4.0 and host 1.5.0. Released: 1.3.0 and 1.4.0. Other ESP32-S3 boards (4.3" and up) are a later step.
+- Source: firmware 1.5.0 and host 1.6.0. Released: host 1.5.0 with firmware 1.4.0, and earlier ones. Other ESP32-S3 boards (4.3" and up) are a later step.
 - Confirmed on a real Waveshare ESP32-S3-LCD-Driver-Board with the 2.8" round screen without touch (ROUND28):
   detection, picture, colours, USB, being flashed by `flash.py`. Not tried on it: WiFi, Bluetooth.
-- Firmware 1.4.0 has not been run on the 3248S035C, only compared with the old pages in a PC simulation.
-- Confirmed on a real 3248S035C with firmware 1.3.0: detection, USB, touch, the drawing, Allow and Deny on a test
-  prompt. Bluetooth was confirmed with 1.2.0 only. Host 1.4.0 runs with it, from the installer.
+- Confirmed on a real 3248S035C with firmware 1.4.0 and host 1.5.0: being flashed by `flash.py`, detection, USB,
+  WiFi on a real network (briefly), touch, the drawing, Allow and Deny on a test prompt. Bluetooth was confirmed with 1.2.0 only.
+- Confirmed on that 3248S035C with firmware 1.5.0: USB, and the drawing of the test, push, search, mood, timer and badge screens.
+  Not tried on a board: the falling tokens game by touch, WiFi with 1.5.0, and installing from the web page (`web/`).
+- On 26 Dec the 3248S035C did not enter flashing mode from the reset lines (it kept booting normally); holding BOOT worked.
 - The 320x240 pages and the calibration have only run in a PC simulation.
 - Built, never tried on hardware: the round 2.1" (ROUND21), any round screen with touch, 3248S035R, 2432S024 C/R, 2432S028R, 2432S028R v3, JC2432W328C, 2432S032 C/R.
   Do not call any of them working until someone ran it on one. README has the same table.
 - Not yet tried for real: a genuine Claude permission prompt answered from the screen, the speaker,
-  a live Home Assistant, WiFi on a real network, Linux with the board attached.
+  a live Home Assistant, Linux with the board attached.
 - Plan limit bars need Claude Code in a terminal: the desktop app was not seen running the status line.
 
 ## Layout
@@ -34,6 +36,11 @@ is what the code does not tell you.
   path refuses any Origin. Never return `ha_token` or `key`, and never let the panel answer permission prompts.
 - `flash.py` asks the board for its chip, then writes the bundled firmware for it (`firmware/`, or `firmware/s3/`) with esptool, only in installer builds: `clawd_cyd/firmware/` does not
   exist in the source, so a source install says it has none. The setup page is in `panel.html` too.
+- `badges.py` has the badge names and rules; `stats.py` counts and gives XP. Task times go to the board as local seconds (`daemon.local_times`).
+- `web/build_wasm.py` compiles the real firmware to `host/clawd_cyd/clawd.wasm` (needs `pip install ziglang==0.17.1`), with stand-ins for the board in `web/sim`.
+  `clawd.js` runs it, in `pet.html` (`/pet`), the panel and the flashing site. Run it after every firmware change; a test compares only the version.
+  It has no key, so it cannot show permission prompts. Taps from it pass the `PET_TAPS` list in `daemon.py`; never add `answer`.
+- `web/build_site.py` makes `dist/site`, the page that flashes from a browser, with ESP Web Tools. Its board list comes from the README table.
 - `installer/`: `build.py` makes `dist/TokenChonk-Setup-*.exe` from Python's embeddable package and Inno Setup.
   esptool is GPL, so keep it a separate program (`python -m esptool`), never imported.
 - `secure.py` and `secure.cpp` must match byte for byte.
@@ -41,6 +48,7 @@ is what the code does not tell you.
 ## Working on it
 
 - Tests: `cd host && python -m pytest`. Build: `pio run -d firmware -e cyd35`.
+- Look at firmware drawing without a board: `node web/shots.js OUTDIR wide|small|round < scenes.jsonl`.
 - Run `clawd stop` before flashing or using `tools/board.py`: the daemon holds the serial port.
 - After host edits run `setup.ps1` or `setup.sh` again (it installs a copy), then stop and start.
 - `cyd35` is the one build for every plain ESP32 board; the name is historic. `round480` is the ESP32-S3 one. `TEST320` as board name (`{"t":"board"}`, test

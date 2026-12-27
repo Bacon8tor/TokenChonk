@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from clawd_cyd import cli, config, context, daemon, flash, links, outside, prompts, secure, sessions, stats
+from clawd_cyd import badges, cli, config, context, daemon, flash, links, outside, prompts, secure, sessions, stats
 from clawd_cyd.sessions import Tracker
 
 
@@ -347,6 +347,13 @@ def test_daemon_end_to_end(tmp_path, monkeypatch):
         assert (await http(port, "POST", "/hook", {}, same))[0] == 403
         status, state = await http(port, "GET", "/ui/state", None, ours)
         assert status == 200 and b"hush" not in state and b'"key"' not in state
+        assert b"%NONCE%" not in (await http(port, "GET", "/pet"))[1] and (await http(port, "GET", "/clawd.wasm"))[1][:4] == b"\0asm"
+        assert (await http(port, "GET", "/ui/pet"))[0] == 403
+        lines = json.loads((await http(port, "GET", "/ui/pet", None, ours))[1])["lines"]
+        assert [m["t"] for m in lines] == ["info", "list", "state"] and lines[0]["hb"] == []
+        for bad in ("answer 1 allow", "ha 0", "boot", ""):  # the window must never settle a prompt
+            assert (await http(port, "POST", "/ui/pet", {"tap": bad}, same))[0] == 400
+        assert (await http(port, "POST", "/ui/pet", {"tap": "score 7"}, same))[0] == 200 and d.stats.d["best"] == 7
         assert (await http(port, "POST", "/ui/config", {"sound": True, "volume": 3}, same))[0] == 200 and d.cfg["volume"] == 3
         assert (await http(port, "POST", "/ui/config", {"ha_url": "http://evil.test"}, same))[0] == 400
         d.cfg["ha_url"] = "http://ha"  # the saved token must not follow a new address
@@ -395,10 +402,10 @@ def test_levels_hats_and_holidays(tmp_path):
     s = stats.Stats(tmp_path / "s.json", lambda: day[0])
     s.task(); s.tick(60, True, 40); s.command_ok("cd x && npm run test"); s.command_ok("echo latest"); s.save()
     s = stats.Stats(tmp_path / "s.json", lambda: day[0])
-    assert (s.d["xp"], s.d["tasks"], s.d["work"], s.d["peak"]) == (25, 1, 60, 40)
+    assert (s.d["xp"], s.d["tasks"], s.d["work"], s.d["peak"]) == (25 + stats.BADGE_XP, 1, 60, 40)
     day[0] = __import__("time").struct_time((2026, 12, 26, 1, 1, 1, 5, 360, 0))
     s.roll()
-    assert (s.d["xp"], s.d["tasks"], s.d["peak"]) == (25, 0, 0)
+    assert (s.d["xp"], s.d["tasks"], s.d["peak"]) == (25 + stats.BADGE_XP, 0, 0)
 
 
 def test_picked_session_and_food(clock, tmp_path):
@@ -420,6 +427,93 @@ def test_picked_session_and_food(clock, tmp_path):
     t.refresh_usage()
     assert t.snapshot()["f"] == 5
     assert [x[0] for x in t.listing()] == ["aaaaaaaa", "bbbbbbbb"]
+
+
+def test_task_timer(clock):
+    t = Tracker(clock)
+    t.handle(ev("UserPromptSubmit"))
+    clock.t += 90
+    t.handle(ev("PreToolUse", tool_name="Read", tool_input={}))
+    s = t.snapshot()
+    assert (s["b"], s["z"]) == (1000, 0)
+    t.handle(ev("Stop"))
+    clock.t += 240
+    s = t.snapshot()
+    assert (s["s"], s["b"], s["z"]) == ("sleep", 1000, 1090)
+    t.handle(ev("PreToolUse", tool_name="Read", tool_input={}))  # carries on without a prompt
+    assert (t.snapshot()["b"], t.snapshot()["z"]) == (1330, 0)
+    t.handle(ev("SubagentStart", agent_id="x"))
+    t.handle(ev("Stop", background_tasks=[{"id": "x", "type": "subagent"}]))
+    assert (t.snapshot()["s"], t.snapshot()["z"]) == ("agent", 0)  # not finished while they work
+
+
+@pytest.mark.parametrize("tool,inp,want", [
+    ("Bash", {"command": "cd host && python -m pytest -q"}, (1, "Testing")),
+    ("Bash", {"command": 'git -C "D:/a b" push origin main'}, (2, "Pushing")),
+    ("Bash", {"command": "git push --dry-run"}, (0, "Running")),
+    ("Bash", {"command": "git log --grep push"}, (0, "Running")),
+    ("Bash", {"command": "rg -n foo src"}, (3, "Searching")),
+    ("Bash", {"command": "make | grep error"}, (0, "Running")),
+    ("Grep", {"pattern": "x"}, (3, "Searching")),
+    ("WebSearch", {"query": "x"}, (3, "Browsing")),
+    ("Read", {"file_path": "pytest.py"}, (0, "Reading")),
+    ("Bash", None, (0, "Running"))])
+def test_acts(clock, tool, inp, want):
+    t = Tracker(clock)
+    t.handle(ev("PreToolUse", tool_name=tool, tool_input=inp))
+    assert (t.snapshot()["x"], t.snapshot()["l"]) == want
+    t.handle(ev("PostToolUse", tool_name=tool, tool_input=inp))
+    clock.t += 6
+    assert t.snapshot()["x"] == 0
+
+
+def test_moods(clock, tmp_path):
+    t = Tracker(clock, stats=stats.Stats(tmp_path / "s.json"))
+    run = lambda ok, cmd="pytest", **kw: t.handle(ev("PostToolUse" if ok else "PostToolUseFailure", tool_name="Bash", tool_input={"command": cmd}, **kw))
+    run(True); run(True)
+    assert t.snapshot()["v"] == 0
+    run(True)
+    assert t.snapshot()["v"] == 1
+    run(False)
+    assert t.snapshot()["v"] == 0
+    run(False, "make"); run(False, "make", is_interrupt=True)
+    assert t.snapshot()["v"] == 0
+    run(False, "make")
+    assert t.snapshot()["v"] == 2
+    run(True)
+    assert t.snapshot()["v"] == 0 and "shaken" in t.stats.d["badges"]
+    for _ in range(3):
+        run(False, "make")
+    clock.t += 3600
+    assert t.snapshot()["v"] == 0
+
+
+def test_badges_and_days(tmp_path):
+    import datetime
+    at = [datetime.datetime(2026, 12, 25, 12)]
+    path = tmp_path / "s.json"
+    path.write_text('{"xp": 100, "day": "2026-12-24", "tasks": 3}')  # from before there were badges
+    s = stats.Stats(path, lambda: at[0].timetuple())
+    assert not s.prompted() and s.d["badges"] == []
+    s.task()
+    assert s.d["badges"] == ["first"] and s.d["xp"] == 100 + stats.TASK_XP + stats.BADGE_XP
+    for _ in range(6):
+        at[0] += datetime.timedelta(days=1)
+        s.task(); s.task()
+    assert s.d["days"] == 7 and s.d["badges"][-1] == "days7"
+    at[0] += datetime.timedelta(days=2)
+    assert not s.prompted()
+    s.task()
+    assert s.d["days"] == 1
+    at[0] += datetime.timedelta(days=3, hours=-9)
+    assert s.prompted() and "back" in s.d["badges"]
+    s.task(secs=4000)
+    assert {"owl", "marathon"} <= set(s.d["badges"]) and not s.prompted()
+    s.command_ok("git push"); s.game(24); s.game(25); s.tick(1, True, 98)
+    assert {"push", "catch25", "full98"} <= set(s.d["badges"])
+    s.save()
+    assert stats.Stats(path, lambda: at[0].timetuple()).d == s.d
+    assert all(len(n) <= 22 and n.isascii() for n, _ in badges.BADGES.values())
 
 
 def test_quiet_hours():
@@ -571,6 +665,12 @@ def test_board_names_match_the_firmware():
     for file, boards in (("display.cpp", config.BOARDS), ("display_s3.cpp", config.S3_BOARDS)):
         src = (Path(__file__).resolve().parents[2] / "firmware/src" / file).read_text("utf-8")
         assert [n for n in re.findall(r'^    \{"(\w+)", Panel::', src, re.M) if n != "TEST320"] == list(boards)
+
+
+def test_the_browser_clawd_is_up_to_date():
+    here = Path(cli.__file__).parent
+    version = __import__("re").search(r'FW_VERSION "([\d.]+)"', (here / "../../firmware/src/main.cpp").read_text("utf-8"))[1]
+    assert version.encode() in (here / "clawd.wasm").read_bytes(), "run web/build_wasm.py"
 
 
 def test_the_image_fits_the_chip():

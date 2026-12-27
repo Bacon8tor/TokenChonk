@@ -211,6 +211,7 @@ def cmd_status(a):
     print(f"Level:   {x['lv']} ({x['xp']}% to next), hat: {s['outfit']}")
     print(f"Today:   {x['rc'][0]} tasks, {x['rc'][1]} minutes of work, peak {x['rc'][2]}% fat")
     print(f"Limits:  5-hour {x['u'][0]}%, weekly {x['u'][2]}%" if x["u"] else "Limits:  no data yet (comes from Claude Code in a terminal)")
+    print(f"Badges:  {x['bg'][0]} of {x['bg'][1]}" + (f", newest: {x['bn']}" if x["bn"] else "") + f"   Days in a row: {x['ds']}")
     print(f"Approve: {'on' if s['approve'] else 'off'}   Weather: {s['place'] or 'off'} {x['tp']}".rstrip())
     print(f"Context: {st['c']:,} of {st['m']:,} tokens ({100 * st['c'] // max(1, st['m'])}%)")
 
@@ -362,14 +363,14 @@ def cmd_simple(msg):
     return f
 
 
-def app_window(url: str):
+def app_window(url: str, size="1080,860"):
     """A window without tabs or address bar if a Chromium browser is around, else the normal browser."""
     roots = [os.environ.get(v, "") for v in ("ProgramFiles", "ProgramFiles(x86)", "LocalAppData")]
     paths = [Path(r, p) for p in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe") for r in roots if r]
     names = ("google-chrome", "chromium", "chromium-browser", "microsoft-edge", "brave-browser")
     exe = next((str(p) for p in paths if p.exists()), None) or next(filter(None, map(shutil.which, names)), None)
     if exe:
-        subprocess.Popen([exe, f"--app={url}", "--window-size=1080,860"], stdin=subprocess.DEVNULL,
+        subprocess.Popen([exe, f"--app={url}", f"--window-size={size}"], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
         webbrowser.open(url)
@@ -397,6 +398,11 @@ def cmd_gui(a):
         return print(f"Created {shortcut()}")
     need_daemon()
     app_window(URL + "/")
+
+
+def cmd_pet(a):
+    need_daemon()
+    app_window(URL + "/pet", "500,370")
 
 
 def cmd_start(a):
@@ -486,6 +492,7 @@ def main(argv=None):
     add("bright", cmd_simple({"t": "bright"}), "set brightness, 5-255").add_argument("value", type=int)
     add("gui", cmd_gui, "open the control panel").add_argument("--shortcut", action="store_true",
                                                                help="put an icon on the desktop (Linux: in the app menu)")
+    add("pet", cmd_pet, "Clawd in a small window; needs no board")
     add("start", cmd_start, "start the background process")
     add("stop", cmd_stop, "stop the background process")
     add("refresh", cmd_refresh)

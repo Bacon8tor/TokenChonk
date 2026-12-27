@@ -4,7 +4,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath, PureWindowsPath
 
-from . import context
+from . import context, stats as rules
 
 DONE_SECS = 12
 ERROR_SECS = 6
@@ -31,6 +31,25 @@ TOOLS = [
     (r"mcp__.*(browser|chrome|web|search|fetch)", "web", "Browsing"),
     (r"mcp__", "web", "Using a tool"),
 ]
+
+
+# What he acts out on top of the tool: 1 tests in a lab coat, 2 a rocket for git push, 3 a detective searching.
+TEST, PUSH, SEARCH = 1, 2, 3
+ACT_LABELS = {TEST: "Testing", PUSH: "Pushing", SEARCH: "Searching"}
+ACT_MIN_SECS = 5
+SEARCHING = re.compile(r"^\s*(cd\s+(\"[^\"]*\"|\S+)\s*(&&|;)\s*)?(rg|grep|egrep|git grep|ag|ack|find|findstr|select-string)\s", re.I)
+# How things are going: 1 proud, 2 grumpy, 3 excited to see you again.
+PROUD, GRUMPY, EXCITED = 1, 2, 3
+ROW = 3  # this many passing test runs, or failures, in a row
+MOOD_SECS = 15 * 60
+BACK_SECS = 90
+
+
+def act_for(tool: str, inp) -> int:
+    cmd = inp.get("command") if isinstance(inp, dict) else None
+    if isinstance(cmd, str):
+        return TEST if rules.TESTS.search(cmd) else PUSH if rules.PUSH.search(cmd) else SEARCH if SEARCHING.search(cmd) else 0
+    return SEARCH if tool in ("Grep", "Glob", "WebSearch", "ToolSearch") else 0
 
 
 def ascii_text(s, n: int) -> str:
@@ -84,12 +103,19 @@ class Session:
     tool_at: float = -1e9
     food: int = 0
     worked: bool = False  # used a tool since the last prompt
+    act: int = 0  # goes with tool
+    begun: float = 0  # the task
+    ended: float = 0  # 0 = still at it
+    passes: int = 0  # test runs in a row
+    passed_at: float = 0
+    fails: list = field(default_factory=list)  # when; cleared by a passing test run
 
 
 class Tracker:
     def __init__(self, clock=time.time, settings=lambda: {}, full_override=0, stats=None):
         self.clock, self.settings, self.full_override, self.stats = clock, settings, full_override, stats
         self.pin, self.pin_at = "", 0.0
+        self.back_until = 0.0
         self.sessions: dict[str, Session] = {}
 
     def _set(self, s: Session, mood, label, detail="", busy=True):
@@ -116,6 +142,8 @@ class Tracker:
 
         if ev == "SubagentStart":
             s.agents[sub or f"?{len(s.agents)}"] = self.clock()
+            if self.stats and len(s.agents) >= 5:
+                self.stats.mark("crew")
             return
         if ev == "SubagentStop":
             s.agents.pop(sub, None)
@@ -128,9 +156,8 @@ class Tracker:
         if ev == "PostToolUse":
             s.worked = True
             s.food = FOOD.get(describe(e.get("tool_name") or "", {})[0], 0)
-            cmd = (e.get("tool_input") or {}).get("command") if isinstance(e.get("tool_input"), dict) else None
-            if self.stats and isinstance(cmd, str):
-                self.stats.command_ok(cmd)
+        if ev in ("PostToolUse", "PostToolUseFailure") and not e.get("is_interrupt"):
+            self._result(s, e, ev == "PostToolUse")
 
         if ev in ("PermissionRequest", "Elicitation"):
             self._set(s, "wait", "Needs you", e.get("tool_name") or "permission")
@@ -147,11 +174,20 @@ class Tracker:
             if e.get("source") == "clear":
                 s.used = 0
             if e.get("source") != "compact":
+                s.begun = s.ended = 0
                 self._set(s, "idle", "Your turn", "taking it easy", busy=False)
         elif ev == "UserPromptSubmit":
             self._set(s, "think", "Thinking")
+            s.begun, s.ended = self.clock(), 0
+            if self.stats and self.stats.prompted():
+                self.back_until = self.clock() + BACK_SECS
         elif ev == "PreToolUse":
+            if s.ended:  # carries on by itself, say when a background job is done
+                s.begun, s.ended = self.clock(), 0
             s.tool, s.tool_at = describe(e.get("tool_name") or "", e.get("tool_input")), self.clock()
+            s.act = act_for(e.get("tool_name") or "", e.get("tool_input"))
+            if s.act and s.tool[0] in ("bash", "read"):
+                s.tool = (s.tool[0], ACT_LABELS[s.act], s.tool[2])
             self._set(s, *s.tool)
         elif ev == "PostToolUse":
             self._set(s, "think", "Thinking")
@@ -164,22 +200,52 @@ class Tracker:
         elif ev == "PostCompact":
             self._set(s, "think" if s.busy and e.get("trigger") == "auto" else "done", "Slimmed down",
                       busy=e.get("trigger") == "auto")
+            if self.stats:
+                self.stats.workout()
         elif ev == "Stop":
             self._keep_background(s, e.get("background_tasks"))
             if asks(e.get("last_assistant_message")):
                 self._set(s, "wait", "Asked you something", "answer in Claude", busy=False)
             else:
                 self._set(s, "done", "Done", busy=False)
+            s.ended = self.clock()
             if s.worked and self.stats:
-                self.stats.task()
+                self.stats.task(s.ended - s.begun if s.begun else 0)
             s.worked = False
         elif ev == "StopFailure":
             s.agents.clear()
             s.error_until = self.clock() + 60
+            s.ended = self.clock()
             self._set(s, "idle", "Hit an error", ascii_text(e.get("error"), 40).replace("_", " "), busy=False)
         elif ev == "Interrupt":
             s.agents.clear()
+            s.ended = self.clock()
             self._set(s, "idle", "Your turn", "interrupted", busy=False)
+
+    def _result(self, s: Session, e: dict, ok: bool) -> None:
+        """Keeps count of what works and what does not."""
+        now, inp = self.clock(), e.get("tool_input")
+        cmd = inp.get("command") if isinstance(inp, dict) else None
+        cmd = cmd if isinstance(cmd, str) else ""
+        test = bool(rules.TESTS.search(cmd))
+        if not ok:
+            s.fails = [t for t in s.fails if now - t < MOOD_SECS][-9:] + [now]
+            if test:
+                s.passes = 0
+                if self.stats:
+                    self.stats.command_failed(cmd)
+            return
+        if self.stats:
+            self.stats.command_ok(cmd, shaken=len(s.fails) >= ROW)
+        if test:
+            s.passes, s.passed_at, s.fails = s.passes + 1, now, []
+
+    def _feeling(self, s: Session, now: float) -> int:
+        if now < self.back_until:
+            return EXCITED
+        if sum(now - t < MOOD_SECS for t in s.fails) >= ROW:
+            return GRUMPY
+        return PROUD if s.passes >= ROW and now - s.passed_at < MOOD_SECS else 0
 
     def _keep_background(self, s: Session, tasks) -> None:
         """Agents left running after the reply keep working on screen."""
@@ -194,7 +260,7 @@ class Tracker:
 
     def refresh_usage(self) -> None:
         now = self.clock()
-        for s in self.sessions.values():
+        for s in list(self.sessions.values()):  # events may arrive meanwhile
             if not s.transcript or now - s.seen > SLEEP_SECS * 6:
                 continue
             got = context.read_transcript(s.transcript)
@@ -210,7 +276,7 @@ class Tracker:
             del s.agents[k]
         if now < s.error_until and s.mood != "wait":
             return "error", "Oops" if s.busy else s.label, s.detail or "a tool failed"
-        if s.mood == "think" and s.tool and s.tool[0] != "wait" and now - s.tool_at < TOOL_MIN_SECS:
+        if s.mood == "think" and s.tool and s.tool[0] != "wait" and now - s.tool_at < (ACT_MIN_SECS if s.act in (TEST, PUSH) else TOOL_MIN_SECS):
             return s.tool
         if s.mood == "wait" and not s.busy and idle > ASKED_SECS:
             return "sleep", "Napping", ""
@@ -231,7 +297,7 @@ class Tracker:
             del self.sessions[k]
         if not self.sessions:
             return {"t": "state", "s": "sleep", "l": "Napping", "d": "no Claude sessions", "p": "Clawd",
-                    "c": 0, "m": 200_000, "n": 0, "a": 0, "i": "", "f": 0}
+                    "c": 0, "m": 200_000, "n": 0, "a": 0, "i": "", "f": 0, "x": 0, "v": 0, "b": 0, "z": 0}
 
         def rank(s):
             mood = self._view(s, now)[0]
@@ -246,7 +312,10 @@ class Tracker:
         return {"t": "state", "s": mood, "l": ascii_text(label, 27), "d": ascii_text(detail, 43),
                 "p": ascii_text(s.project, 31), "c": s.used, "m": full,
                 "n": sum(1 for x in self.sessions.values() if self._view(x, now)[0] != "sleep"),
-                "a": len(s.agents), "i": s.id[:8], "f": s.food}
+                "a": len(s.agents), "i": s.id[:8], "f": s.food,
+                "x": s.act if (mood, label, detail) == s.tool else 0, "v": self._feeling(s, now),
+                # when the task began and, unless agents are still on it, when it ended
+                "b": int(s.begun), "z": 0 if mood == "agent" else int(s.ended)}
 
     def _full(self, s: Session) -> int:
         window = s.window or context.model_window(s.model)

@@ -11,7 +11,7 @@ Unofficial hobby project, not affiliated with or endorsed by Anthropic. Claude a
 
 ## Screenshots
 
-Captured from the board, showing demo data. He gets fatter from one to the next, until he works it off.
+Drawn by the board's firmware, showing demo data. He gets fatter from one to the next, until he works it off.
 
 | | | |
 | :---: | :---: | :---: |
@@ -19,6 +19,14 @@ Captured from the board, showing demo data. He gets fatter from one to the next,
 | ![Clawd typing on a laptop, chubby](docs/images/editing.png)<br>Editing | ![Clawd watching a terminal](docs/images/running.png)<br>Running commands | ![Clawd spinning a globe, chonky](docs/images/browsing.png)<br>Browsing |
 | ![Clawd in a hard hat directing four mini Clawds](docs/images/agents.png)<br>Running subagents | ![Clawd waving under a big exclamation mark at sunset](docs/images/needs-you.png)<br>Needs you | ![Clawd celebrating with confetti, about to pop](docs/images/done.png)<br>Done |
 | ![Clawd on a treadmill at 98% context](docs/images/compacting.png)<br>Compacting | ![Clawd at a campfire at night, slim again](docs/images/idle-night.png)<br>Your turn, at night | ![Clawd asleep under a big clock](docs/images/napping.png)<br>Napping |
+| ![Clawd in a lab coat and glasses next to a bubbling flask](docs/images/testing.png)<br>Running tests | ![A rocket taking off next to Clawd](docs/images/pushing.png)<br>Pushing to git | ![Clawd in a detective hat with a magnifying glass](docs/images/searching.png)<br>Searching |
+
+## Try him without a board
+
+`clawd pet` opens Clawd in a small window that follows your Claude sessions like a board does. It runs the
+same firmware, compiled for the browser, so he can be poked and plays the same game. In Edge and Chrome
+**Keep on top** floats him above your other windows. He never answers permission prompts there. It is also
+in the Start menu as **Clawd on screen**, and on the control panel. It works with or without a board.
 
 ## Set up on Windows
 
@@ -50,9 +58,16 @@ its hooks out of Claude. Your TokenChonk settings stay in `.clawd-cyd` in your u
 `clawd install` adds hooks to `~/.claude/settings.json` (your original is kept as
 `settings.json.before-clawd`). `clawd uninstall` removes only those hooks.
 
+## Install from a web page
+
+`python web/build_site.py` makes `dist/site`, a page that puts the firmware on a board straight from Chrome or
+Edge, with nothing to install, and lets people try Clawd first. The folder stands on its own: copy it to any https host,
+such as a public repository with GitHub Pages. Add `--installer dist/TokenChonk-Setup-<version>.exe` to offer the
+Windows program there too. To look at it on this computer: `python -m http.server -d dist/site 8000`.
+
 ## Control panel
 
-`clawd gui` opens a window with everything in one place: what he is doing, your sessions, hats, sound,
+`clawd gui` opens a window with everything in one place: what he is doing, your sessions, badges, hats, sound,
 screen, connection, WiFi, weather and Home Assistant. `clawd gui --shortcut` puts an icon on the
 desktop (on Linux, in the app menu). It uses Edge or Chrome for a plain window if you have one,
 otherwise your normal browser. It works only on this computer, and other websites cannot use it.
@@ -75,7 +90,10 @@ It picks USB, then WiFi, then Bluetooth, whichever works. Force one with
 | thinking | thought bubble |
 | editing files | types on a laptop |
 | running commands | watches a terminal |
-| reading or searching files | reads a book |
+| running tests | lab coat, glasses and a bubbling flask |
+| pushing to git | launches a rocket |
+| reading files | reads a book |
+| searching files or the web | detective hat and magnifying glass |
 | on the web or using a connector | spins a globe |
 | running subagents | hard hat on, directing a crew of mini Clawds, each at his own laptop |
 | waiting for you | waves under a big `!`, LED pulses amber |
@@ -87,6 +105,11 @@ It picks USB, then WiFi, then Bluetooth, whichever works. Force one with
 
 The scenery follows your local time: dawn, day, sunset, then stars and fireflies. Agents still
 running after Claude replies keep him at work until they finish.
+
+He has moods too. He wears a medal after three passing test runs in a row, gets grumpy after three errors in a short time,
+and is overjoyed when you come back after three days or more.
+
+The screen shows how long the current task has been running, and afterwards how long ago it finished.
 
 When the context jumps he eats what caused it: sandwiches for files read, sushi for the web,
 hot dogs for commands, donuts for edits, and pizza for anything over 10k tokens. Then he grows: skinny, fit (15%), chubby (35%),
@@ -100,7 +123,7 @@ screen shows one that needs you first (a permission prompt, or a reply that ends
 | tap | poke him |
 | swipe left or right | switch between Claude sessions |
 | swipe up or down | see all sessions, each with its own Clawd |
-| hold for a second | open the menu: rotate, sound, hat, night dimming, lights |
+| hold for a second | open the menu: rotate, sound, hat, night dimming, lights, and the game |
 
 A session you pick stays up for 3 minutes, unless another one needs you.
 
@@ -114,6 +137,10 @@ normal prompt stays on the computer and either one can answer. Turn it off with 
   `clawd sound volume 1-3`, `clawd sound quiet 22-8` (the default quiet hours) or `quiet off`.
 - **Levels:** 10 XP for each finished task that used a tool, 15 for a passing test run. Levels unlock
   hats (2, 3, 4, 6, 8, 10) and scenery (3, 5, 7, 9). `clawd outfit auto|none|beanie|...`.
+- **Badges:** 18 of them, such as "100 tests passed", "Survived 98% context" and "Coded past 2 AM". Each gives 25 XP.
+  The control panel lists them all, and counts the days in a row with a finished task.
+- **Falling tokens:** choose Play in the hold menu and drag Clawd under them for 45 seconds. Tokens give 1, pizza 3, and bugs
+  take 3 away. It closes by itself when Claude needs you. It needs touch.
 - **Holidays** dress him and the scenery: Christmas, New Year, Valentine's, St Patrick's, Halloween.
 - **Weather:** `clawd weather "Your town"`, or `off`. Uses Open-Meteo, which gets the town name once
   and then coordinates rounded to about 10 km.
@@ -131,7 +158,7 @@ in `~/.clawd-cyd/config.json`, then `clawd stop` and `clawd start`.
 
 ## Commands
 
-`clawd gui`, `status`, `approve`, `sound`, `dim`, `outfit`, `weather`, `ha`, `demo`, `link`, `wifi`, `wifi --off`, `bright 5-255`, `clock 12|24`, `flip`, `poke`, `board`, `calibrate`, `start`,
+`clawd gui`, `pet`, `status`, `approve`, `sound`, `dim`, `outfit`, `weather`, `ha`, `demo`, `link`, `wifi`, `wifi --off`, `bright 5-255`, `clock 12|24`, `flip`, `poke`, `board`, `calibrate`, `start`,
 `stop`, `install`, `uninstall`. The log is `~/.clawd-cyd/daemon.log`.
 
 Run `clawd stop` before flashing, because it holds the serial port.
@@ -176,6 +203,6 @@ Other boards with an ESP32-S3 or C3 (most 4.3" and larger ones) do not work yet.
 
 ## Tests
 
-`cd host && python -m pytest`. `tools/board.py` sends states straight to the board and saves
+`cd host && python -m pytest`. `node web/shots.js` draws scenes without a board (see the top of the file). `tools/board.py` sends states straight to the board and saves
 screenshots of its frame buffer. The `cyd35-test` firmware also accepts fake touches for testing; never
 leave it on a board, because those touches can press Allow.

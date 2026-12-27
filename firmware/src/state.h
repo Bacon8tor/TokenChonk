@@ -14,7 +14,11 @@ inline Mood moodFrom(const char* key) {
 }
 
 enum Via : uint8_t { VIA_USB, VIA_WIFI, VIA_BLE, VIA_NONE };
+#ifdef CLAWD_WEB
+static const char* const VIA_NAMES[] = {"", "", "", ""};  // in a browser there is no link to name
+#else
 static const char* const VIA_NAMES[] = {"USB", "WiFi", "BLE", "--"};
+#endif
 
 struct AgentState {
   Mood mood = Mood::Sleep;
@@ -27,6 +31,9 @@ struct AgentState {
   uint8_t sessions = 0;
   uint8_t agents = 0;
   uint8_t food = 0;        // what filled the context last
+  uint8_t act = 0;         // 1 testing, 2 pushing to git, 3 searching
+  uint8_t vibe = 0;        // 1 proud, 2 grumpy, 3 excited to see you
+  uint32_t begun = 0, ended = 0;  // the task, in local seconds; ended 0 = still at it
 };
 
 // Slow-changing extras from the host.
@@ -44,6 +51,9 @@ struct Extras {
   uint8_t volume = 2;
   uint8_t buttons = 0;              // Home Assistant
   char button[4][15] = {};
+  uint8_t badges = 0, badgeMax = 0;
+  char badge[24] = "";              // the newest one
+  uint16_t streak = 0, best = 0;    // days in a row, best game score
 };
 
 struct SessionCard {

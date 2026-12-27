@@ -18,7 +18,8 @@ main{max-width:1060px;margin:auto;padding:20px;display:grid;gap:16px;grid-templa
 h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 10px}
 p{margin:4px 0}.soft{color:var(--soft)}.small{font-size:13px}
 #hero{display:flex;gap:20px;align-items:center}
-#pet{width:min(420px,100%);aspect-ratio:2/1;border-radius:10px;image-rendering:pixelated;flex:none}
+#pet{width:min(420px,100%);aspect-ratio:3/2;border-radius:10px;flex:none;touch-action:none;cursor:pointer}
+#badges{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:8px 16px;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}#badges li{padding-left:26px;position:relative}#badges li::before{content:"\2605";position:absolute;left:0;top:-2px;font-size:18px;color:var(--soft);opacity:.45}#badges li.got::before{color:var(--clay);opacity:1}#badges li:not(.got) b{font-weight:400}
 #now{flex:1;min-width:0;width:100%}#label{font-size:24px;font-weight:700;color:var(--act)}
 .cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:4px 0 2px}
@@ -87,6 +88,7 @@ label.f{display:block;margin-top:10px}label.f span{display:block;font-size:13px;
   <div class="btns"><button id="wifigo2">Put board on WiFi</button></div>
   <p id="wifinote2" class="soft small" role="status">Sent over the USB cable and stored on the board.</p></form></section>
 
+<p class="soft">No board yet? Clawd also lives in a window on this computer. Do step 3, then <button type="button" id="petgo2">open on-screen Clawd</button></p>
 <div class="btns"><button class="main" id="finish">Finish</button><button id="demo2">Play demo on the board</button></div>
 </main>
 
@@ -94,13 +96,13 @@ label.f{display:block;margin-top:10px}label.f span{display:block;font-size:13px;
 <header class="wide row" style="border:0;padding:0"><h1>TokenChonk</h1><span id="link" class="pill" role="status">Connecting</span></header>
 
 <section class="card wide" id="hero">
-  <canvas id="pet" width="120" height="60" role="img" aria-label="Clawd"></canvas>
+  <canvas id="pet" width="480" height="320" role="img" aria-label="Clawd"></canvas>
   <div id="now">
     <div id="project" class="soft cut"></div><div id="label" class="cut"></div><div id="detail" class="soft cut"></div>
     <div class="bar" style="margin-top:12px"><i id="ctxbar"></i></div>
     <div id="ctx"></div>
     <p id="today" class="soft small"></p>
-    <div class="btns"><button id="poke">Poke him</button><button id="flip">Rotate screen</button><button id="demo">Play demo</button></div>
+    <div class="btns"><button id="poke">Poke him</button><button id="flip">Rotate screen</button><button id="demo">Play demo</button><button id="petgo">Open in a small window</button></div>
   </div>
 </section>
 
@@ -112,6 +114,8 @@ label.f{display:block;margin-top:10px}label.f span{display:block;font-size:13px;
   <div class="row" style="border:0"><label for="outfit">Hat</label><select id="outfit"></select></div>
   <div id="limits"><div id="l5"></div><div class="bar"><i id="l5bar"></i></div><div id="l7"></div><div class="bar"><i id="l7bar"></i></div></div>
   <p id="nolimits" class="soft small">Plan limits show up after you use Claude Code in a terminal.</p></section>
+
+<section class="card wide"><h2>Badges</h2><p id="bgnote" class="soft" style="margin:0"></p><ul id="badges"></ul></section>
 
 <section class="card"><h2>Screen</h2>
   <div class="row"><label for="approve">Approve from the screen<div class="soft small">Shows Allow and Deny when Claude asks permission</div></label><input id="approve" class="sw" type="checkbox" role="switch"></div>
@@ -157,6 +161,7 @@ label.f{display:block;margin-top:10px}label.f span{display:block;font-size:13px;
 </main>
 <div id="toast" role="status"></div>
 
+<script nonce="%NONCE%" src="/clawd.js"></script>
 <script nonce="%NONCE%">
 "use strict";
 const $ = id => document.getElementById(id), TOKEN = "%TOKEN%";
@@ -182,11 +187,20 @@ const LINKS = {usb: "USB", wifi: "WiFi", ble: "Bluetooth"};
 // Leave a control alone while it is being used or its change is on the way.
 function put(id, v, key = "value") { const e = $(id); if (document.activeElement === e && key === "value" || (busyUntil[id] || 0) > Date.now()) return; e[key] = v; }
 
+const clock = s => s < 3600 ? Math.floor(s / 60) + ":" + ("" + s % 60).padStart(2, "0") : Math.floor(s / 3600) + "h " + Math.floor(s / 60) % 60 + "m";
+function took(st) {
+  const now = Math.floor(Date.now() / 1000);
+  if (!st.b || st.s === "sleep" && !st.z) return "";
+  if (!st.z) return clock(Math.max(0, now - st.b));
+  return now - st.z < 60 ? "took " + clock(st.z - st.b) : "finished " + span(Math.floor((now - st.z) / 60)) + " ago";
+}
+
 function show() {
+  showPet();
   const st = S.state, x = S.extras, fat = Math.min(100, Math.round(100 * st.c / Math.max(1, st.m)));
   $("link").textContent = S.link ? "Connected by " + LINKS[S.link] : "Board not connected";
   $("link").className = "pill " + (S.link ? "good" : "poor");
-  $("project").textContent = st.p; $("label").textContent = st.l; $("detail").textContent = st.d || "\u00a0";
+  $("project").textContent = st.p; $("label").textContent = st.l; $("detail").textContent = [st.d, took(st)].filter(Boolean).join(", ") || "\u00a0";
   $("pet").setAttribute("aria-label", "Clawd: " + st.l + ", " + fat + "% fat");
   bar("ctxbar", fat); $("ctx").textContent = kilo(st.c) + " of " + kilo(st.m) + " tokens, " + fat + "% fat";
   $("today").textContent = "Today: " + x.rc[0] + (x.rc[0] === 1 ? " task, " : " tasks, ") + span(x.rc[1]) + " of work, peak " + x.rc[2] + "% fat";
@@ -213,6 +227,12 @@ function show() {
     $("outfit").replaceChildren(...[["auto", "Best or holiday"], ["none", "None"], ["beanie", "Beanie"], ["party", "Party hat"], ["cowboy", "Cowboy"], ["wizard", "Wizard"], ["crown", "Crown"], ["tophat", "Top hat"]].map(([v, n]) => {
       const need = S.unlocks[v] || 0, o = el("option", need > x.lv ? n + " (level " + need + ")" : n); o.value = v; o.disabled = need > x.lv; return o;
     }));
+  }
+  const got = S.badges.filter(b => b[2]).length;
+  $("bgnote").textContent = got + " of " + S.badges.length + (x.ds > 1 ? ". " + x.ds + " days in a row with a finished task" : "") + (x.gs ? ". Best game score: " + x.gs : "") + ".";
+  if ($("badges").dataset.got !== "" + got) {
+    $("badges").dataset.got = got;
+    $("badges").replaceChildren(...S.badges.map(([n, how, have]) => { const l = el("li", null, have ? "got" : ""); l.append(el("b", n), el("div", how + (have ? "" : " (not yet)"), "soft small")); return l; }));
   }
   $("limits").hidden = !x.u.length; $("nolimits").hidden = !!x.u.length;
   if (x.u.length) {
@@ -328,7 +348,7 @@ for (const [id, h] of [["qa", 22], ["qb", 8]]) {
   $(id).onchange = () => { busyUntil.qa = busyUntil.qb = Date.now() + 1200; run("/config", {quiet: $("qa").value + "-" + $("qb").value}); };
 }
 $("quiet").onchange = () => { busyUntil.quiet = Date.now() + 1200; run("/config", {quiet: $("quiet").checked ? $("qa").value + "-" + $("qb").value : ""}); };
-$("poke").onclick = () => { hop = performance.now(); run("/board", {t: "poke"}); };
+$("poke").onclick = () => { pet?.send({t: "poke"}); run("/board", {t: "poke"}); };
 $("flip").onclick = () => run("/board", {t: "flip"});
 $("demo").onclick = () => run("/demo", {go: 1});
 $("auto").onclick = () => run("/view", {id: ""});
@@ -379,48 +399,16 @@ $("hasave").onclick = async () => { const buttons = [...$("ents").querySelectorA
 $("haoff").onclick = () => { if (confirm("Disconnect Home Assistant and delete its token from this computer?")) {
   $("entbox").hidden = $("hasave").hidden = true; $("haload").hidden = false; run("/ha", {off: 1}, "Disconnected"); } };
 
-// ---- a little Clawd ----
-const g = $("pet").getContext("2d"), still = matchMedia("(prefers-reduced-motion:reduce)");
-let fat = -1, hop = -9999;
-function draw(t) {
-  requestAnimationFrame(draw);
-  if (!S || document.hidden || t - draw.at < 60) return;
-  draw.at = t;
-  if (still.matches) t = 1000;
-  const m = S.state.s, want = Math.min(1, S.state.c / Math.max(1, S.state.m)), hr = new Date().getHours(), night = hr < 6 || hr >= 19;
-  fat = fat < 0 ? want : fat + (want - fat) * .08;
-  const box = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
-  const sky = g.createLinearGradient(0, 0, 0, 48);
-  sky.addColorStop(0, night ? "#0a0f2c" : "#58b0ec"); sky.addColorStop(1, night ? "#25305e" : "#cdeefc");
-  g.fillStyle = sky; g.fillRect(0, 0, 120, 60);
-  if (night) { for (let i = 0; i < 16; i++) box((i * 53 + 17) % 120, (i * 37 + 5) % 32, 1, 1, "#f5f0e6"); for (const [x, y, w, h] of [[102, 5, 4, 1], [101, 6, 3, 1], [100, 7, 3, 4], [101, 11, 3, 1], [102, 12, 4, 1]]) box(x, y, w, h, "#f5f0e6"); }
-  else box(98, 6, 9, 9, "#f2c14e");
-  for (let x = 0; x < 120; x++) box(x, 43 + 3 * Math.sin(x * .075 + .6), 1, 12, night ? "#1c2b45" : "#93cf92");
-  box(0, 53, 120, 7, night ? "#17301f" : "#5aa452");
-  const rest = ["sleep", "idle"].includes(m), wait = m === "wait", glad = m === "done" || performance.now() - hop < 900;
-  const bob = glad || wait ? 4 * Math.abs(Math.sin(t / 190)) : rest ? 0 : (t / 200 | 0) % 2;
-  const w = 10 + fat * 20, h = 14 + fat * 15, X = 60, Y = 53 - 3 - bob, T = Y - h, C = "#d97757", D = "#ae5438", K = "#080808";
-  for (const k of [-.8, -.4, .4, .8]) box(X + k * w - 1, Y - 1, 3, 4, D);
-  const arm = wait || glad ? T - 1 + (t / 150 | 0) % 2 * 3 : m === "type" ? T + h / 2 + (t / 90 | 0) % 2 * 2 : T + h / 2;
-  box(X - w - 4, arm, 6, 4, C); box(X + w - 2, arm, 6, 4, C);
-  for (let r = 0; r < h; r++) { const q = r / h, k = w * (.72 + .28 * Math.sin(Math.min(1, q * 1.5) * 1.57)); box(X - k, T + r, 2 * k, 1.5, q > .9 ? D : C); }
-  if (fat > .2) box(X - w * .55, T + h * .5, w * 1.1, h * .36, "#efa083");
-  const e = 5 + fat * 5, y = T + 4;
-  for (const s of [-1, 1]) {
-    const x = X + s * e - 1;
-    if (m === "error") { box(x, y, 1, 1, K); box(x + 2, y, 1, 1, K); box(x + 1, y + 1, 1, 1, K); box(x, y + 2, 1, 1, K); box(x + 2, y + 2, 1, 1, K); }
-    else if (m === "sleep" || t % 3700 < 130) box(x - 1, y + 2, 4, 1, K);
-    else if (glad) { box(x - 1, y + 2, 1, 1, K); box(x, y + 1, 2, 1, K); box(x + 2, y + 2, 1, 1, K); }
-    else box(x, y, 2, 4, K);
-  }
-  if (fat > .35) { box(X - e - 5, y + 5, 3, 2, "#f08aa0"); box(X + e + 2, y + 5, 3, 2, "#f08aa0"); }
-  g.font = "bold 10px sans-serif"; g.fillStyle = night ? "#f5f0e6" : "#393431";
-  if (m === "sleep") g.fillText((t / 700 | 0) % 2 ? "z" : "Zz", X + w + 6, T + 2);
-  if (wait) { g.fillStyle = "#f2c14e"; g.fillText("!", X + w + 8, T + 2); }
-  if (!rest && !wait && !glad && m !== "error") for (let i = 0; i < 3; i++) box(X + w + 7 + i * 5, T - ((t / 200 | 0) % 3 === i) * 2, 3, 3, "#f5f0e6");
+// ---- Clawd, as on the board ----
+let pet, petSent = {};
+function showPet() {
+  if (!pet) return;
+  for (const m of S.pet) { const k = JSON.stringify(m); if (m.t !== "state" && petSent[m.t] === k) continue; petSent[m.t] = k; pet.send(m); }
 }
-draw.at = 0;
-poll(); requestAnimationFrame(draw);
+fetch("/clawd.wasm").then(r => Clawd.load(r)).then(p => { pet = p; Clawd.show(p, $("pet"), {tap: m => run("/pet", {tap: m})}); if (S) showPet(); })
+  .catch(() => { $("pet").hidden = true; });
+$("petgo").onclick = $("petgo2").onclick = () => open("/pet", "clawd", "width=500,height=370");
+poll();
 </script>
 </body>
 </html>

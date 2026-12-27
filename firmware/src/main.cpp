@@ -13,7 +13,7 @@
 #include "state.h"
 #include "touch.h"
 
-#define FW_VERSION "1.4.0"
+#define FW_VERSION "1.5.0"
 static const int LED_R = 4, LED_G = 16, LED_B = 17;  // active low
 static const uint32_t LINK_TIMEOUT = 15000;
 
@@ -31,7 +31,7 @@ static uint8_t flip = 0;
 static int64_t clockBase = 0;  // local time minus uptime, seconds; 0 = never told
 static bool clock24 = false;
 static char clockText[12] = "";
-static uint32_t frameMs = 0, touches = 0, lastTouch = 0, bannerAt = 0, moodSince = 0;
+static uint32_t frameMs = 0, touches = 0, lastTouch = 0, levelAt = 0, badgeAt = 0, moodSince = 0;
 static int touchX = -1, touchY = -1;
 static uint8_t baseBright = 200;
 static Via evVia = VIA_NONE;  // where taps are reported
@@ -100,6 +100,44 @@ static String span(uint16_t min) {
   return min >= 60 ? String(min / 60) + "h " + String(min % 60) + "m" : String(min) + "m";
 }
 
+// How long the task has taken, and once it is over how long ago that was. The host sends when, the board counts.
+static char timer[12] = "", since[32] = "";
+static uint8_t recapPage = 0;  // asleep: today, the last task, badges
+
+static void updateTimer() {
+  static uint32_t last = 0;
+  uint32_t t = clockBase ? clockBase + esp_timer_get_time() / 1000000 : 0;
+  if (t == last && !hudDirty) return;
+  last = t;
+  char a[sizeof timer] = "", b[sizeof since] = "";
+  bool known = t && state.begun && via != VIA_NONE, done = state.ended;
+  if (known && (!done || state.mood == Mood::Done)) {
+    uint32_t end = done ? state.ended : t, s = end > state.begun ? end - state.begun : 0;
+    if (s < 3600) snprintf(a, sizeof a, "%u:%02u", (unsigned)(s / 60), (unsigned)(s % 60));
+    else if (s < 86400) snprintf(a, sizeof a, "%uh %02um", (unsigned)(s / 3600), (unsigned)(s / 60 % 60));
+  }
+  if (known && done && t >= state.ended + 60) {
+    uint32_t m = (t - state.ended) / 60;
+    if (m < 60) snprintf(b, sizeof b, "finished %u min ago", (unsigned)m);
+    else if (m < 1440) snprintf(b, sizeof b, "finished %uh %um ago", (unsigned)(m / 60), (unsigned)(m % 60));
+  }
+  uint8_t page = 0;
+  if (state.mood == Mood::Sleep) {
+    page = t / 6 % 3;
+    if ((page == 1 && !b[0]) || (page == 2 && !extras.badges)) page = 0;
+  }
+  if (strcmp(a, timer) || strcmp(b, since) || page != recapPage) hudDirty = true;
+  strcpy(timer, a);
+  strcpy(since, b);
+  recapPage = page;
+}
+
+static String recap() {
+  if (recapPage == 1) return (ui::small ? "Task " : "Last task ") + String(since);
+  if (recapPage == 2) return String(extras.badges) + " of " + String(extras.badgeMax) + " badges" + (extras.streak > 1 && !ui::small ? ",  " + String(extras.streak) + " days in a row" : String(""));
+  return String(extras.tasks) + (extras.tasks == 1 ? " task,  " : " tasks,  ") + span(extras.minutes) + (ui::small ? String("") : " of work,  peak " + String(extras.peak) + "%");
+}
+
 static uint8_t heat(int pct) { return pct < 55 ? GREEN : pct < 80 ? YELLOW : RED; }
 
 static void centred(const String& s, int y, uint8_t c) {
@@ -161,7 +199,7 @@ static void roundFooter() {
     hud.setFont(&fonts::FreeSansBold9pt7b);
     centred("Today    Level " + String(extras.level), 20, YELLOW);
     hud.setFont(&fonts::FreeSans9pt7b);
-    centred(String(extras.tasks) + (extras.tasks == 1 ? " task,  " : " tasks,  ") + span(extras.minutes) + " of work,  peak " + extras.peak + "%", 44, CREAM);
+    centred(recap(), 44, CREAM);
     if (extras.limits) return roundLimits(72, true);
     centred("Context " + String(pct) + "%", 70, GREY);
     return meter(140, 92, 200, pct);
@@ -169,13 +207,13 @@ static void roundFooter() {
   hud.setFont(&fonts::FreeSansBold12pt7b);
   centred(fit(state.label, 380), 20, state.mood == Mood::Wait ? YELLOW : state.mood == Mood::Error ? RED : CLAY_L);
   hud.setFont(&fonts::FreeSans9pt7b);
-  centred(fit(state.detail, 360), 45, GREY);
+  centred(fit(state.mood == Mood::Idle && since[0] ? since : state.detail, 360), 45, GREY);
   hud.fillRoundRect(80, 60, 320, 12, 4, GREY_D);
   if (pct) hud.fillRoundRect(80, 60, max(8, (int)lroundf(320 * f)), 12, 4, heat(pct));
   hud.setFont(&fonts::FreeSansBold9pt7b);
   centred(String(physique(f)) + "   " + String(pct) + "%", 88, heat(pct));
   hud.setFont(&fonts::FreeSans9pt7b);
-  centred(kilo(state.used) + " / " + kilo(state.full), 109, CREAM);
+  centred(kilo(state.used) + " / " + kilo(state.full) + (timer[0] ? "      " + String(timer) : String("")), 109, CREAM);
   if (extras.limits) roundLimits(130, false);
 }
 
@@ -211,15 +249,14 @@ static void paintRecap() {
   hud.setTextDatum(lgfx::middle_left);
   hud.setFont(&fonts::FreeSansBold9pt7b);
   hud.setTextColor(CLAY_L);
-  hud.drawString("Today", 12, y0);
+  if (!recapPage) hud.drawString("Today", 12, y0);
   hud.setFont(&fonts::FreeSans9pt7b);
   int lw = hud.textWidth(lv);
   hud.setTextColor(YELLOW);
   hud.drawString(lv, ui::W - 12 - lw, y0);
   hud.setTextColor(CREAM);
-  String day = String(extras.tasks) + (extras.tasks == 1 ? " task,  " : " tasks,  ") + span(extras.minutes);
-  if (!ui::small) day += " of work,  peak " + String(extras.peak) + "%";
-  hud.drawString(fit(day, ui::small ? ui::W - 90 - lw : 300), 72, y0);
+  const int from = recapPage ? 12 : 72;
+  hud.drawString(fit(recap(), ui::W - from - 24 - lw), from, y0);
   for (int i = 0; i < 2; i++) {
     int y = (ui::small ? 33 : 38) + i * (ui::small ? 20 : 21), pct = i ? extras.used7 : extras.used5;
     if (!extras.limits) {  // no plan data: show the context instead
@@ -251,15 +288,21 @@ static void paintFooter() {
   hud.drawString(label, 12, y1);
   int lw = hud.textWidth(label);
   hud.setFont(&fonts::FreeSans9pt7b);
+  int tw = 0;
+  if (timer[0]) {
+    tw = hud.textWidth(timer) + 12;
+    hud.setTextColor(CREAM);
+    hud.drawString(timer, ui::W - tw, ui::small ? y1 : 19);
+  }
   hud.setTextColor(GREY);
-  hud.drawString(fit(state.detail, ui::W - lw - 36), 24 + lw, ui::small ? y1 : 19);
+  hud.drawString(fit(state.mood == Mood::Idle && since[0] ? since : state.detail, ui::W - lw - 36 - tw), 24 + lw, ui::small ? y1 : 19);
 
   uint8_t c = f < 0.55f ? GREEN : f < 0.8f ? YELLOW : RED;
   hud.fillRoundRect(12, barY, bw, barH, 4, GREY_D);
   int w = lroundf(bw * f);
   if (w > 0) hud.fillRoundRect(12, barY, max(w, 8), barH, 4, c);
   hud.setTextColor(CREAM);
-  String ctx = (extras.limits ? "" : "Context ") + kilo(state.used) + " / " + kilo(state.full);
+  String ctx = (extras.limits || (ui::small && f >= 0.75f) ? "" : "Context ") + kilo(state.used) + " / " + kilo(state.full);
   if (extras.limits && (ui::small || f >= 0.75f)) ctx = kilo(state.used);  // make room for the longer words
   hud.drawString(ctx, 12, y3);
   int cw = hud.textWidth(ctx);
@@ -404,7 +447,12 @@ static void onExtras(JsonDocument& d) {
   for (JsonVariant b : hb)
     if (e.buttons < 4) copy(e.button[e.buttons++], sizeof e.button[0], b | "");
   sound::set(e.mute, e.volume);
-  if (extras.level && e.level > extras.level) { bannerAt = millis(); sound::play(sound::LevelUp); }
+  e.badges = d["bg"][0] | 0; e.badgeMax = d["bg"][1] | 0; copy(e.badge, sizeof e.badge, d["bn"] | "");
+  e.streak = d["ds"] | 0; e.best = d["gs"] | 0;
+  bool badge = extras.badgeMax && e.badges > extras.badges, up = extras.level && e.level > extras.level;
+  if (badge) badgeAt = millis();
+  if (up) levelAt = millis() + (badge ? 6000 : 0);  // one after the other
+  if (badge || up) sound::play(sound::LevelUp);
   extras = e;
   clawd.setHat(e.hat);
   scenery::setExtras(e.weather, e.holiday, e.level);
@@ -440,6 +488,10 @@ static void onLine(const char* line, Via v, int slot) {
     s.mood = moodFrom(d["s"] | "idle");
     copy(s.id, sizeof s.id, d["i"] | "");
     s.food = d["f"] | 0;
+    s.act = d["x"] | 0;
+    s.vibe = d["v"] | 0;
+    s.begun = d["b"] | 0u;
+    s.ended = d["z"] | 0u;
     copy(s.label, sizeof s.label, d["l"] | "");
     copy(s.detail, sizeof s.detail, d["d"] | "");
     copy(s.project, sizeof s.project, d["p"] | "Clawd");
@@ -458,6 +510,7 @@ static void onLine(const char* line, Via v, int slot) {
       }
     }
     if (via != v || memcmp(&s, &state, sizeof s)) hudDirty = true;
+    if (s.mood == Mood::Wait && (s.mood != state.mood || strcmp(s.id, state.id)) && screens::page() == Page::Game) screens::open(Page::Pet);
     if (s.mood != state.mood) {
       moodSince = millis();
       bool same = !strcmp(s.id, state.id) && via != VIA_NONE;  // not just a switch to another session
@@ -553,10 +606,12 @@ static void touchDown(int x, int y, uint32_t now) {
   touchX = x; touchY = y;
   touches++;
   screens::dragStart(now);
+  screens::steer(x, y);
 }
 
 static void touchMove(int x, int y) {
   touchX = x; touchY = y;
+  screens::steer(x, y);
   screens::drag(finger.y0, y - finger.y0);
 }
 
@@ -574,7 +629,7 @@ static void touchUp() {
   } else if (p == Page::Pet) {
     if (abs(dx) > abs(dy)) screens::cycle(dx < 0 ? 1 : -1);
     else screens::open(Page::List);
-  } else if (p != Page::Ask) {
+  } else if (p != Page::Ask && p != Page::Game) {
     screens::open(Page::Pet);
   }
 }
@@ -601,10 +656,19 @@ static void pollTouch(uint32_t now) {
 }
 
 static void drawBanner(uint32_t now) {
-  if (elapsed(now, bannerAt) > 6000) { bannerAt = 0; return; }
-  stage.setFont(ui::small ? &fonts::FreeSansBold12pt7b : &fonts::FreeSansBold18pt7b);
+  if (badgeAt && elapsed(now, badgeAt) > 6000) badgeAt = 0;
+  if (levelAt && elapsed(now, levelAt) > 6000) levelAt = 0;
+  if (!badgeAt && (!levelAt || elapsed(now, levelAt) < 0)) return;
+  String s = badgeAt ? String(extras.badge) : "LEVEL " + String(extras.level) + "!";
   stage.setTextDatum(lgfx::top_center);
-  String s = "LEVEL " + String(extras.level) + "!";
+  if (badgeAt) {
+    stage.setFont(&fonts::FreeSansBold9pt7b);
+    const int y = ui::small ? 34 : 46;
+    stage.setTextColor(INK); stage.drawString("New badge", ui::W / 2 + 2, y + 2);
+    stage.setTextColor(CREAM); stage.drawString("New badge", ui::W / 2, y);
+  }
+  stage.setFont(ui::small ? &fonts::FreeSansBold12pt7b : &fonts::FreeSansBold18pt7b);
+  if (stage.textWidth(s) > ui::W - (ui::round ? 110 : 20)) stage.setFont(ui::small ? &fonts::FreeSansBold9pt7b : &fonts::FreeSansBold12pt7b);
   stage.setTextColor(INK);
   stage.drawString(s, ui::W / 2 + 3, 13);
   stage.setTextColor((now / 250) & 1 ? YELLOW : CREAM);
@@ -685,12 +749,13 @@ void loop() {
   sound::poll(now);
   updateBright(now);
   updateClock(false);
+  updateTimer();
   updateLed(now);
   if (screens::footerDirty) { hudDirty = true; screens::footerDirty = false; }
   if (hudDirty) drawHud();
   if (screens::page() == Page::Pet) {
     clawd.draw(millis());  // fresh: a poke or new mood may have just been stamped
-    if (bannerAt) drawBanner(now);
+    if (badgeAt || levelAt) drawBanner(now);
   } else {
     screens::draw(stage, now);
   }

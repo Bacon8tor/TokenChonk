@@ -32,6 +32,7 @@ Source: "{#App}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
 Name: "{userprograms}\TokenChonk"; Filename: "{app}\python\pythonw.exe"; Parameters: "-m clawd_cyd gui"; WorkingDir: "{app}"; IconFilename: "{app}\tokenchonk.ico"
+Name: "{userprograms}\Clawd on screen"; Filename: "{app}\python\pythonw.exe"; Parameters: "-m clawd_cyd pet"; WorkingDir: "{app}"; IconFilename: "{app}\tokenchonk.ico"
 Name: "{userdesktop}\TokenChonk"; Filename: "{app}\python\pythonw.exe"; Parameters: "-m clawd_cyd gui"; WorkingDir: "{app}"; IconFilename: "{app}\tokenchonk.ico"; Tasks: desktopicon
 Name: "{userstartup}\TokenChonk"; Filename: "{app}\python\pythonw.exe"; Parameters: "-m clawd_cyd start"; WorkingDir: "{app}"; IconFilename: "{app}\tokenchonk.ico"; Tasks: autostart
 

@@ -34,13 +34,18 @@ Found detectBoard();
 const char* touchName(Touch t);
 
 // Which of the two firmware builds this is, and pins only the classic boards have.
-#ifdef CONFIG_IDF_TARGET_ESP32S3
+#if defined CLAWD_WEB
+#define CLAWD_CHIP "web"
+#elif defined CONFIG_IDF_TARGET_ESP32S3
 #define CLAWD_CHIP "esp32s3"
 #else
 #define CLAWD_CHIP "esp32"
 #define HAS_LED_SOUND_LDR 1
 #endif
 
+#ifdef CLAWD_WEB
+#include "web_display.h"  // web/sim: the same firmware in a browser
+#else
 class CydDisplay : public lgfx::LGFX_Device {
 #ifndef CONFIG_IDF_TARGET_ESP32S3
   lgfx::Bus_SPI _bus;
@@ -50,3 +55,4 @@ class CydDisplay : public lgfx::LGFX_Device {
  public:
   void setup(const Board& b, Touch touch, uint8_t fixes);  // call before init()
 };
+#endif

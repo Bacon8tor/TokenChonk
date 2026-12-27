@@ -1,4 +1,5 @@
 #include "screens.h"
+#include "scenery.h"
 #include "secure.h"
 #include "sound.h"
 
@@ -35,8 +36,14 @@ void begin(void (*e)(const char*), void (*f)()) {
 }
 void setCurrent(const char* id) { strlcpy(current, id, sizeof current); }
 
+static bool over = true;  // the falling tokens game
+static void endGame();
+static void startGame();
+
 void open(Page p) {
   if (cur == Page::Ask && p != Page::Ask && askId[0]) return;  // a prompt stays until it is settled
+  if (cur == Page::Game) endGame();
+  if (p == Page::Game) startGame();
   cur = p;
   openedAt = millis();
   footerDirty = true;
@@ -92,6 +99,7 @@ void askPart(JsonDocument& d) {
   if (++partNext < parts) return;
   strlcpy(askId, id, sizeof askId);
   layout();
+  if (cur == Page::Game) endGame();
   sent = resends = 0;
   touchOk = false;
   askAt = openedAt = millis();
@@ -106,7 +114,7 @@ void unask() {
   if (cur == Page::Ask) { cur = Page::Pet; footerDirty = true; }
 }
 
-void lostHost() { unask(); cur = Page::Pet; peerCount = 0; extras.limits = false; footerDirty = true; }
+void lostHost() { unask(); open(Page::Pet); peerCount = 0; extras.limits = false; footerDirty = true; }
 
 static void answer(uint8_t what) {
   sent = what;
@@ -120,7 +128,109 @@ void poll(uint32_t now) {
     if (++resends < 4) answer(sent);
     else { sent = resends = 0; footerDirty = true; }
   }
-  if ((cur == Page::List || cur == Page::Menu) && elapsed(now, openedAt) > 25000) open(Page::Pet);
+  if ((cur == Page::List || cur == Page::Menu || (cur == Page::Game && over)) && elapsed(now, openedAt) > 25000) open(Page::Pet);
+}
+
+// ---- falling tokens ----
+// Drag him under what falls. It ends after a while, or as soon as Claude needs you.
+static const int GAME_SECS = 45, FLOOR_Y = 51;
+enum Drop_ : uint8_t { NOTHING, COIN, PIZZA, BUG };
+static struct { float x, y, v; uint8_t kind; } drops[8];
+static float himX = 60, himTo = 60;
+static int score = 0, secsLeft = 0;
+static uint32_t gameAt = 0, gameLast = 0, dropAt = 0, oopsAt = 0, yumAt = 0;
+
+static void startGame() {
+  for (auto& d : drops) d.kind = NOTHING;
+  himX = himTo = 60;
+  score = 0;
+  secsLeft = GAME_SECS;
+  gameAt = gameLast = dropAt = millis();
+  oopsAt = yumAt = 0;
+  over = false;
+}
+
+static void endGame() {
+  if (over) return;
+  over = true;
+  openedAt = millis();
+  footerDirty = true;
+  if (score) emit((String("score ") + score).c_str());
+  if (score > extras.best) extras.best = score;
+}
+
+static float himFat() { return min(1.0f, score / 40.0f); }
+
+static void playGame(uint32_t now) {
+  float dt = constrain(elapsed(now, gameLast), 0, 100) / 1000.0f, run = elapsed(now, gameAt) / 1000.0f;
+  gameLast = now;
+  if (over) return;
+  int left = GAME_SECS - (int)run;
+  if (left != secsLeft) { secsLeft = left; footerDirty = true; }
+  if (left <= 0) { sound::play(sound::Done); return endGame(); }
+  const int edge = ui::round ? 18 : 8;
+  float gap = himTo - himX, reach = 130 * dt;
+  himX = constrain(himX + constrain(gap, -reach, reach), (float)edge, (float)Creature::W - edge);
+  if (elapsed(now, dropAt) > 850 - 10 * run) {
+    dropAt = now;
+    for (auto& d : drops)
+      if (d.kind == NOTHING) {
+        int r = random(100);
+        d = {(float)random(edge, Creature::W - edge), -4, 17 + run * 0.5f + random(8), (uint8_t)(r < 22 ? BUG : r < 32 ? PIZZA : COIN)};
+        break;
+      }
+  }
+  const float cellPx = ui::W / (float)Creature::W, u = ui::small ? 3 : 5;
+  const float wide = (8 + himFat() * 8) * u / cellPx + 1, tall = (11 + himFat() * 6) * u / cellPx;
+  for (auto& d : drops) {
+    if (d.kind == NOTHING) continue;
+    d.y += d.v * dt;
+    if (d.y > FLOOR_Y - tall && fabsf(d.x - himX) < wide) {
+      bool bad = d.kind == BUG;
+      score = max(0, score + (bad ? -3 : d.kind == PIZZA ? 3 : 1));
+      (bad ? oopsAt : yumAt) = now;
+      sound::play(bad ? sound::Oops : sound::Tap);
+      footerDirty = true;
+      d.kind = NOTHING;
+    } else if (d.y > FLOOR_Y) {
+      d.kind = NOTHING;
+    }
+  }
+}
+
+static void drawDrop(lgfx::LGFX_Sprite& g, int x, int y, uint8_t kind, uint32_t now) {
+  auto box = [&](int dx, int dy, int w, int h, uint8_t c) { if (y + dy >= 0) ui::cell(g, x + dx, y + dy, w, h, c); };
+  if (kind == COIN) {
+    box(-1, -2, 3, 5, YELLOW); box(-2, -1, 5, 3, YELLOW); box(0, -1, 1, 3, BROWN);
+  } else if (kind == PIZZA) {
+    box(-4, -3, 9, 2, BROWN);
+    for (int r = 0; r < 6; r++) box(-3 + r / 2, -1 + r, 7 - r / 2 * 2, 1, YELLOW);
+    box(-2, 0, 2, 1, RED); box(1, 1, 1, 1, RED);
+  } else {
+    int leg = (now / 120) & 1;
+    box(-3, -2 + leg, 1, 1, INK); box(3, -2 + leg, 1, 1, INK); box(-3, 1 - leg, 1, 1, INK); box(3, 1 - leg, 1, 1, INK);
+    box(-2, -2, 5, 4, RED); box(-1, -3, 3, 1, INK); box(0, -2, 1, 4, INK); box(-1, 0, 1, 1, INK); box(1, -1, 1, 1, INK);
+  }
+}
+
+static void drawGame(lgfx::LGFX_Sprite& g, uint32_t now) {
+  playGame(now);
+  scenery::draw(g, now, false);
+  for (auto& d : drops)
+    if (d.kind) drawDrop(g, lroundf(d.x), lroundf(d.y), d.kind, now);
+  bool sad = oopsAt && elapsed(now, oopsAt) < 700, yum = yumAt && elapsed(now, yumAt) < 250;
+  int x = ui::P(lroundf(himX)) + (sad ? ((now / 50) & 1) * 4 - 2 : 0);
+  Creature::mini(g, x, ui::P(FLOOR_Y) - (yum ? 4 : 0), himFat(), over ? Mood::Done : sad ? Mood::Error : Mood::Idle, now, ui::small ? 3 : 5);
+  if (!over && elapsed(now, gameAt) > 3000) return;
+  g.setTextDatum(lgfx::top_center);
+  g.setFont(ui::small ? &fonts::FreeSansBold9pt7b : &fonts::FreeSansBold12pt7b);
+  String s = !over ? String("Drag him to the tokens") : score && score >= extras.best ? String("New best!") : String("Time!");
+  g.setTextColor(INK); g.drawString(s, ui::W / 2 + 2, ui::S(22));
+  g.setTextColor(YELLOW); g.drawString(s, ui::W / 2, ui::S(20));
+}
+
+void steer(int x, int y) {
+  if (cur == Page::Game && y < ui::FOOT) himTo = x * (float)Creature::W / ui::W;
 }
 
 static void button(lgfx::LGFX_Sprite& g, int x, int y, int w, int h, uint8_t bg, uint8_t ink, const String& label) {
@@ -210,10 +320,12 @@ void draw(lgfx::LGFX_Sprite& g, uint32_t now) {
   if (cur == Page::Ask) drawAsk(g);
   else if (cur == Page::List) drawList(g, now);
   else if (cur == Page::Menu) drawMenu(g);
+  else if (cur == Page::Game) drawGame(g, now);
 }
 
 // Round glass: the buttons sit side by side below the text and the hints under them. tap() uses the same places.
 static const int R_BTN_Y = 8, R_BTN_H = 60, R_BTN_W = 160, R_DENY = 70, R_ALLOW = 250, R_ONE = 160, R_ONE_Y = 66;
+static const int R_LEFT = 114, R_RIGHT = 246, R_HALF = 120;  // two of them that low down
 
 static void roundFooter(lgfx::LGFX_Sprite& g) {
   const int mid = ui::W / 2;
@@ -235,19 +347,32 @@ static void roundFooter(lgfx::LGFX_Sprite& g) {
     text(cut ? "Too long to show" : ok ? "Just this once" : "Scroll to the end", 88, ok ? GREY : YELLOW);
     return text(cut ? "Allow it on the PC" : ok ? "or answer on PC" : "to allow it", 110, ok ? GREY : YELLOW);
   }
-  button(g, R_ONE, R_ONE_Y, R_BTN_W, R_BTN_H - 8, CLAY, CREAM, cur == Page::List ? "Auto" : "Close");
+  if (cur == Page::Menu || (cur == Page::Game && over)) {
+    button(g, R_LEFT, R_ONE_Y, R_HALF, R_BTN_H - 8, BLUE, CREAM, cur == Page::Menu ? "Play" : "Again");
+    button(g, R_RIGHT, R_ONE_Y, R_HALF, R_BTN_H - 8, CLAY, CREAM, "Close");
+  } else {
+    button(g, R_ONE, R_ONE_Y, R_BTN_W, R_BTN_H - 8, CLAY, CREAM, cur == Page::List ? "Auto" : "Close");
+  }
+  if (cur == Page::Game) {
+    text("Score " + String(score), 18, YELLOW);
+    g.setFont(&fonts::FreeSans9pt7b);
+    return text(over ? "Best " + String(extras.best) : String(secsLeft) + " seconds left", 44, CREAM);
+  }
   if (cur == Page::List) {
     g.setFont(&fonts::FreeSans9pt7b);
     text(peerCount ? "Tap a session to watch it" : "No Claude sessions", 20, CREAM);
     return text("Auto picks the busiest for you", 44, GREY);
   }
-  text("Level " + String(extras.level), 18, CREAM);
+  text("Level " + String(extras.level) + (extras.badgeMax ? "    " + String(extras.badges) + "/" + String(extras.badgeMax) + " badges" : String("")), 18, CREAM);
   g.fillRoundRect(110, 38, 260, 12, 4, GREY_D);
   if (extras.xp) g.fillRoundRect(110, 38, max(8, extras.xp * 260 / 100), 12, 4, YELLOW);
 }
 
-// The button under a tap in the footer: 1 left, 2 right (or the only one), 0 none.
+// The button under a tap in the footer: 1 left, 2 right (or the only one), 3 the menu's middle one, 0 none.
 static int buttonAt(int x, int y) {
+  if (ui::round && (cur == Page::Menu || (cur == Page::Game && over)))
+    return y - ui::FOOT < R_ONE_Y - 6 ? 0 : x >= ui::W / 2 ? 2 : cur == Page::Menu ? 3 : 1;
+  if (!ui::round && cur == Page::Menu) return x > ui::W * 2 / 3 ? 2 : x > ui::W / 3 ? 3 : 0;
   if (!ui::round) return x < ui::W / 3 ? 1 : x > ui::W * 2 / 3 ? 2 : 0;
   y -= ui::FOOT;
   if (cur != Page::Ask) return y >= R_ONE_Y - 6 && abs(x - ui::W / 2) <= R_BTN_W / 2 + 10 ? 2 : 0;
@@ -297,13 +422,28 @@ void footer(lgfx::LGFX_Sprite& g) {
     g.drawString(peerCount ? "Tap a session to watch it" : "No Claude sessions", 12, y1 - 2);
     g.setTextColor(GREY);
     g.drawString(ui::small ? "Auto picks the busiest" : "Auto picks the busiest for you", 12, y2);
-  } else {
+  } else if (cur == Page::Game) {
     button(g, right, by, bw, bh, CLAY, CREAM, "Close");
+    if (over) button(g, 10, by, bw, bh, BLUE, CREAM, "Again");
+    g.setTextDatum(over ? lgfx::middle_center : lgfx::middle_left);
+    g.setTextColor(YELLOW);
+    g.drawString("Score " + String(score), over ? mid : 14, y1);
+    g.setFont(&fonts::FreeSans9pt7b);
+    g.setTextColor(CREAM);
+    g.drawString(over ? "Best " + String(extras.best) : String(secsLeft) + " seconds left", over ? mid : 14, y2);
+  } else {
+    const int len = ui::small ? 98 : 158, y = ui::small ? 25 : 35;
+    button(g, right, by, bw, bh, CLAY, CREAM, "Close");
+    button(g, right - bw - (ui::small ? 6 : 8), by, bw, bh, BLUE, CREAM, "Play");
     g.setTextDatum(lgfx::middle_left);
-    g.drawString("Level " + String(extras.level), 12, ui::small ? 19 : 22);
-    const int len = ui::small ? 200 : 300, y = ui::small ? 38 : 42;
-    g.fillRoundRect(12, y, len, 12, 4, GREY_D);
-    if (extras.xp) g.fillRoundRect(12, y, max(8, extras.xp * len / 100), 12, 4, YELLOW);
+    g.setTextColor(CREAM);
+    g.drawString("Level " + String(extras.level), 12, ui::small ? 14 : 20);
+    g.fillRoundRect(12, y, len, 9, 4, GREY_D);
+    if (extras.xp) g.fillRoundRect(12, y, max(8, extras.xp * len / 100), 9, 4, YELLOW);
+    if (!extras.badgeMax) return;
+    g.setFont(&fonts::FreeSans9pt7b);
+    g.setTextColor(GREY);
+    g.drawString(String(extras.badges) + (ui::small ? "/" : " of ") + String(extras.badgeMax) + " badges", 12, ui::small ? 47 : 58);
   }
 }
 
@@ -330,9 +470,14 @@ void tap(int x, int y) {
   }
   sound::play(sound::Tap);
   if (y >= ui::FOOT) {
-    if (cur == Page::List && buttonAt(x, y) == 2) emit("view auto");
+    int b = buttonAt(x, y);
+    if (cur == Page::Game && !b) return;
+    if ((cur == Page::Menu && b == 3) || (cur == Page::Game && over && b == 1)) return open(Page::Game);
+    if (cur == Page::Game && b == 1) return;
+    if (cur == Page::List && b == 2) emit("view auto");
     return open(Page::Pet);
   }
+  if (cur == Page::Game) return;
   y -= ui::HEAD;
   if (cur == Page::List) {
     int i = constrain(ui::round ? (x - 42) / 132 : x * 3 / ui::W, 0, 2) + (y > ui::STAGE / 2 - 2 ? 3 : 0);

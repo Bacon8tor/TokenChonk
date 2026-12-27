@@ -4,7 +4,7 @@
 #include "creature.h"
 
 namespace screens {
-enum class Page : uint8_t { Pet, Ask, List, Menu };
+enum class Page : uint8_t { Pet, Ask, List, Menu, Game };
 extern Extras extras;
 extern SessionCard peers[6];
 extern int peerCount;
@@ -25,6 +25,7 @@ void footer(lgfx::LGFX_Sprite& hud);
 void drag(int y0, int dy);         // stage or footer pixels, while a finger is down
 void dragStart(uint32_t now);
 void tap(int x, int y);            // screen pixels
+void steer(int x, int y);          // where the finger is, for the game
 void cycle(int dir);               // next or previous session
 String fit(lgfx::LGFX_Sprite& g, const String& text, int width);
 }

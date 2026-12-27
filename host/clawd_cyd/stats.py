@@ -1,16 +1,19 @@
-"""Experience points, hats, holidays and the daily recap."""
+"""Experience points, badges, hats, holidays and the daily recap."""
+import datetime
 import json
 import os
 import re
 import time
 
-from . import config
+from . import badges, config
 
 HATS = ["none", "beanie", "party", "cowboy", "wizard", "crown", "tophat", "santa", "witch", "leprechaun"]
 UNLOCKS = {"beanie": 2, "party": 3, "cowboy": 4, "wizard": 6, "crown": 8, "tophat": 10}
-TASK_XP, TEST_XP = 10, 15
+TASK_XP, TEST_XP, BADGE_XP = 10, 15, 25
+AWAY_DAYS = 3  # then he is excited to see you
 TESTS = re.compile(r"(^|[\s;&|/\\])(pytest|jest|vitest|ctest|rspec|phpunit|tox|unittest)\b"
                    r"|\b(npm|pnpm|yarn|bun|deno|cargo|go|dotnet|mvn|gradle|gradlew|make|mix|swift|flutter|zig build)\s+(run\s+)?test\b", re.I)
+PUSH = re.compile(r"\bgit(\s+-[cC]\s+(\"[^\"]*\"|\S+))*\s+push\b(?!.*--dry-run)", re.I)
 
 
 def level(xp: int) -> tuple[int, int]:
@@ -47,7 +50,10 @@ def next_hat(choice: str, lv: int) -> str:
 class Stats:
     def __init__(self, path=None, now=time.localtime):
         self.path, self.now, self.dirty = path or config.HOME / "stats.json", now, False
-        self.d = {"xp": 0, "day": "", "tasks": 0, "work": 0.0, "peak": 0}
+        self.d = {"xp": 0, "day": "", "tasks": 0, "work": 0.0, "peak": 0,
+                  # for good: all tasks, passing test runs (and in a row), pushes, workouts, days in a row, best game score
+                  "all": 0, "tests": 0, "green": 0, "pushes": 0, "gym": 0, "days": 0, "last": "", "best": 0, "badges": []}
+        self.did: set = set()
         try:
             got = json.loads(self.path.read_text("utf-8"))
             self.d.update({k: type(v)(got[k]) for k, v in self.d.items() if k in got})
@@ -61,16 +67,64 @@ class Stats:
             self.d.update(day=day, tasks=0, work=0.0, peak=0)
             self.dirty = True
 
-    def task(self):
-        self.roll()
-        self.d["tasks"] += 1
-        self.d["xp"] += TASK_XP
-        self.dirty = True
+    def away(self) -> int:
+        """Days since a task was last finished; 0 if that never happened."""
+        try:
+            t = self.now()
+            return (datetime.date(t.tm_year, t.tm_mon, t.tm_mday) - datetime.date.fromisoformat(self.d["last"])).days
+        except ValueError:
+            return 0
 
-    def command_ok(self, command: str):
+    def mark(self, *did):
+        """Something happened: see which badges that earns."""
+        self.did.update(did)
+        self.dirty = True
+        for b in badges.earned({**self.d, "did": self.did}, self.now().tm_hour):
+            if b not in self.d["badges"]:
+                self.d["badges"].append(b)
+                self.d["xp"] += BADGE_XP
+        self.did.clear()
+
+    def task(self, secs: float = 0):
+        self.roll()
+        gap = self.away()
+        if gap or not self.d["last"]:
+            self.d.update(days=self.d["days"] + 1 if gap == 1 else 1, last=self.d["day"])
+        self.d["tasks"] += 1
+        self.d["all"] += 1
+        self.d["xp"] += TASK_XP
+        self.mark("task", *["marathon"] * (secs >= 3600))
+
+    def prompted(self) -> bool:
+        """You are back at work. True after some days away."""
+        back = self.away() >= AWAY_DAYS
+        if back:
+            self.mark("back")
+        return back
+
+    def command_ok(self, command: str, shaken=False):
+        if PUSH.search(command):
+            self.d["pushes"] += 1
+            self.mark()
         if TESTS.search(command):
             self.d["xp"] += TEST_XP
+            self.d["tests"] += 1
+            self.d["green"] += 1
+            self.mark(*["shaken"] * shaken)
+
+    def command_failed(self, command: str):
+        if TESTS.search(command):
+            self.d["green"] = 0
             self.dirty = True
+
+    def workout(self):
+        self.d["gym"] += 1
+        self.mark()
+
+    def game(self, score: int):
+        if score > self.d["best"]:
+            self.d["best"] = score
+            self.mark()
 
     def tick(self, secs: float, working: bool, fat: int):
         self.roll()
@@ -79,7 +133,7 @@ class Stats:
             self.dirty = True
         if fat > self.d["peak"]:
             self.d["peak"] = fat
-            self.dirty = True
+            self.mark()
 
     def save(self):
         if not self.dirty:

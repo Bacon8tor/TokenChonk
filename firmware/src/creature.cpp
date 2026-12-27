@@ -21,6 +21,7 @@ void Creature::cell(int x, int y, int w, int h, uint8_t c) { ui::cell(*g, x, y, 
 void Creature::setState(const AgentState& s) {
   uint32_t now = millis();
   if (s.mood != st.mood) { moodAt = now; jiggle = 1; }
+  if (s.act != st.act) actAt = now;
   float next = s.full ? clamp01((float)s.used / s.full) : 0;
   // Context grew: he eats the new tokens before getting fatter.
   if (!first && s.used > st.used && (s.used - st.used) * 200 > s.full && !eating) { eating = true; eatAt = now; meal = s.food; }
@@ -152,8 +153,90 @@ void Creature::snack(int x, int y) {
   }
 }
 
-void Creature::mini(lgfx::LGFX_Sprite& g, int x, int y, float fat, Mood mood, uint32_t now) {
-  const int u = ui::small ? 2 : 3;
+// Testing: a lab coat, open over the belly, and goggles.
+void Creature::coat() {
+  for (int r = bodyH / 2; r < bodyH - 1; r++) {
+    int w = lroundf(halfWidth((r + 0.5f) / bodyH)), in = max(3, w * 2 / 5) - (r < bodyH / 2 + 3 ? bodyH / 2 + 3 - r : 0);
+    cell(cxCell - w, top + r, w - in, 1, CREAM); cell(cxCell + in, top + r, w - in, 1, CREAM);
+    cell(cxCell - in - 1, top + r, 1, 1, GREY); cell(cxCell + in, top + r, 1, 1, GREY);
+  }
+  int w = lroundf(halfWidth(0.75f));
+  cell(cxCell + w * 3 / 5, top + bodyH * 2 / 3, 3, 1, GREY);  // pocket, with a pen in it
+  cell(cxCell + w * 3 / 5 + 1, top + bodyH * 2 / 3 - 2, 1, 2, BLUE);
+  int l = cxCell - gapEyes - 3, r = cxCell + gapEyes - 3, y = eyeY - 1, wide = lroundf(halfWidth(0.2f));
+  cell(cxCell - wide, y + 2, wide * 2, 1, GREY_D);
+  for (int x : {l, r}) {
+    cell(x, y, 6, 6, GREY_D); cell(x + 1, y + 1, 4, 4, CREAM);
+    cell(x + 2, y + ((t % 3700) < 130 ? 3 : 1), 2, (t % 3700) < 130 ? 1 : 4, INK);
+  }
+}
+
+void Creature::flask() {
+  int x = min(112, cxCell + (int)lroundf(halfWidth(0.7f)) + 9), y = GROUND - 12;
+  cell(x - 1, y, 3, 5, GREY); cell(x - 2, y - 1, 5, 1, CREAM);
+  for (int r = 0; r < 8; r++) {
+    int w = 2 + r * 5 / 8;
+    cell(x - w, y + 5 + r, w * 2 + 1, 1, r < 2 ? GREY : (r == 2 && (t / 200) & 1) ? CREAM : PINK);
+  }
+  for (int i = 0; i < 3; i++) {
+    int k = (t / 80 + i * 9) % 27;
+    if (y - 3 - k / 2 > 0) cell(x - 1 + (i * 2 + k / 7) % 3, y - 3 - k / 2, 1 + (k > 12), 1 + (k > 12), PINK);
+  }
+}
+
+// Pushing: a rocket shakes on the pad, then goes.
+void Creature::rocket() {
+  int age = (t - actAt) % 4600, x = 24;
+  float up = age < 1300 ? 0 : (age - 1300) / 1000.0f;
+  int y = GROUND - 22 - lroundf(14 * up * up * up + 6 * up);
+  if (age < 1300) x += (t / 60) & 1;
+  for (int i = 0; i < 7; i++) {  // smoke spreads over the grass
+    int k = (age / 60 + i * 5) % 24, side = i & 1 ? 1 : -1;
+    if (age > 300 && age < 3600) cell(24 + side * (k / 2 + i), GROUND - 2 - k / 6 - i % 3, 4, 3, i % 3 ? CREAM : GREY);
+  }
+  if (y < -30) return;
+  auto part = [&](int px, int py, int w, int h, uint8_t c) {  // the top of the sky cuts it off
+    int from = max(0, y + py), to = y + py + h;
+    if (to > from) cell(x + px, from, w, to - from, c);
+  };
+  if (age > 300) {
+    int f = 3 + (t / 50) % 3 + (up > 0 ? 3 : 0);
+    part(-2, 20, 5, f, RED); part(-1, 20, 3, f - 1, YELLOW);
+  }
+  part(0, -2, 1, 1, RED); part(-1, -1, 3, 1, RED); part(-2, 0, 5, 2, RED); part(-3, 2, 7, 2, RED);
+  part(-3, 4, 7, 14, CREAM); part(3, 4, 1, 14, GREY);
+  part(-1, 6, 3, 3, BLUE); part(-3, 12, 7, 1, CLAY);
+  part(-6, 14, 3, 6, RED); part(4, 14, 3, 6, RED); part(-2, 18, 5, 2, GREY_D);
+}
+
+// Searching: a deerstalker, brim front and back, flaps tied up on top.
+void Creature::deerstalker() {
+  int w = max(6, (int)lroundf(halfWidth(0.05f)) - 3), x = cxCell;
+  cell(x - 2, top - 7, 4, 1, CLAY_D); cell(x - w + 3, top - 6, w * 2 - 6, 1, BROWN);
+  cell(x - w + 1, top - 5, w * 2 - 2, 4, BROWN);
+  for (int i = 0; i < w * 2 - 4; i += 4) { cell(x - w + 2 + i, top - 5, 1, 4, CLAY_D); cell(x - w + 2 + i, top - 3, 3, 1, CLAY_D); }
+  cell(x - w - 4, top - 1, w * 2 + 8, 1, BROWN); cell(x - w - 5, top, 4, 1, BROWN); cell(x + w + 1, top, 4, 1, BROWN);
+}
+
+void Creature::magnifier(float arm) {
+  int hx = cxCell + lroundf(halfWidth(0.42f)) + 3, hy = top + lroundf(bodyH * 0.42f) - lroundf(arm * 4);
+  for (int i = 0; i < 4; i++) cell(hx + i, hy + 1 - i, 2, 2, BROWN);
+  int gx = ui::P(hx + 8), gy = ui::P(hy - 6), r = ui::P(6);
+  g->fillCircle(gx, gy, r, GREY_D);
+  g->fillCircle(gx, gy, r - ui::P(1), BLUE);
+  cell(hx + 5, hy - 9, 2, 1, CREAM); cell(hx + 4, hy - 8, 1, 2, CREAM);
+}
+
+// Proud: a rosette on his chest.
+void Creature::medal() {
+  int x = cxCell + lroundf(halfWidth(0.5f) * 0.55f), y = top + max(7, (int)lroundf(bodyH * 0.45f));
+  cell(x - 1, y + 3, 1, 3, RED); cell(x + 2, y + 3, 1, 3, RED);
+  cell(x - 1, y, 4, 4, YELLOW); cell(x, y + 1, 2, 2, CREAM);
+  if ((t / 300) % 5 == 0) { cell(x + 3, y - 2, 1, 3, CREAM); cell(x + 2, y - 1, 3, 1, CREAM); }
+}
+
+void Creature::mini(lgfx::LGFX_Sprite& g, int x, int y, float fat, Mood mood, uint32_t now, int unit) {
+  const int u = unit ? unit : ui::small ? 2 : 3;
   auto box = [&](int cx, int cy, int w, int h, uint8_t c) { g.fillRect(x + cx * u, y + cy * u, w * u, h * u, c); };
   bool asleep = mood == Mood::Sleep, wait = mood == Mood::Wait, rest = asleep || mood == Mood::Idle || mood == Mood::Done;
   int bob = wait ? (now / 180) % 3 : rest ? 0 : (now / 200) & 1;
@@ -282,6 +365,8 @@ void Creature::body(const Pose& p) {
         break;
     }
   }
+  if (p.brows && (p.eyes == Normal || p.eyes == Wide))
+    for (int i = 0; i < 2; i++) { cell(ex[i] + (i ? 1 : -1), ey - 2, 2, 1, INK); cell(ex[i] + (i ? -1 : 1), ey - 1, 2, 1, INK); }
   if (fat > 0.35f) {  // chubby cheeks
     cell(cx - gap - 5, eyeY + 5, 3, 2, PINK);
     cell(cx + gap + 2, eyeY + 5, 3, 2, PINK);
@@ -368,6 +453,14 @@ void Creature::draw(uint32_t now) {
       jiggle = max(jiggle, 0.15f);
       break;
     case Mood::Read:
+      if (st.act == 3) {  // on the trail, back and forth
+        float at = wave(now, 5200);
+        p.cx = 52 + (14 - 6 * fat) * at;
+        p.legPhase = now / 160.0f;
+        p.lookX = 2; p.lookY = 1;
+        p.armR = 0.2f + 0.3f * wave(now, 1300);
+        break;
+      }
       p.lookY = 1; p.lookX = lroundf(2 * wave(now, 1700));
       p.armL = p.armR = -0.4f;
       break;
@@ -416,6 +509,15 @@ void Creature::draw(uint32_t now) {
     default: break;
   }
 
+  bool up = st.mood != Mood::Sleep && st.mood != Mood::Error && st.mood != Mood::Compact;
+  if (up && st.vibe == 2) p.brows = true;
+  if (up && st.vibe == 1 && p.eyes == Normal && (now / 1500) % 4 == 0) p.eyes = Happy;
+  if (up && st.vibe == 3) {
+    p.eyes = Happy;
+    p.lift = max(p.lift, (5 - 3 * fat) * fabsf(wave(now, 760)));
+    if (st.mood == Mood::Think) { p.armL = 1.4f + 0.7f * wave(now, 380); p.armR = 1.4f - 0.7f * wave(now, 380); }
+    jiggle = max(jiggle, 0.3f);
+  }
   if (fat > 0.9f && st.mood != Mood::Sleep) p.tremble = 0.7f;
   if (poked) {
     if (now - pokeAt > 1800) poked = false;
@@ -445,7 +547,10 @@ void Creature::draw(uint32_t now) {
 
   body(p);
   bool roof = st.mood == Mood::Agent || st.mood == Mood::Compact || (st.mood == Mood::Sleep && top < 33 && hhmm[0]);
-  if (!roof) hat();
+  if (up && st.act == 1) coat();
+  if (up && st.act == 3 && !roof) deerstalker();
+  else if (!roof) hat();
+  if (up && st.vibe == 1 && !(st.mood == Mood::Read && st.act != 3) && st.mood != Mood::Type) medal();
   if ((fat > 0.8f && st.mood != Mood::Sleep) || st.mood == Mood::Compact) sweat();
 
   // Props in front.
@@ -526,6 +631,8 @@ void Creature::draw(uint32_t now) {
       break;
     }
     case Mood::Bash: {
+      if (st.act == 2) { rocket(); break; }
+      if (st.act == 1) flask();
       cell(3, 8, 42, 30, GREY_D); cell(4, 11, 40, 26, INK);
       cell(5, 9, 1, 1, RED); cell(7, 9, 1, 1, YELLOW); cell(9, 9, 1, 1, GREEN);
       int n = (now / 260) % 9;
@@ -536,6 +643,7 @@ void Creature::draw(uint32_t now) {
       break;
     }
     case Mood::Read: {
+      if (st.act == 3) { magnifier(p.armR); break; }
       int by = GROUND - 12, flip = (now / 110) % 14;
       cell(cxCell - 16, by - 1, 32, 12, BROWN);
       cell(cxCell - 15, by, 14, 10, CREAM); cell(cxCell + 1, by, 14, 10, CREAM);
@@ -586,6 +694,15 @@ void Creature::draw(uint32_t now) {
     for (int i = 0; i < min<int>(st.agents, 6); i++) worker(desk[i], i);
   }
 
+  if (up && st.vibe == 2)  // steam
+    for (int i = 0; i < 4; i++) {
+      int k = (now / 70 + i * 6) % 24, s = i & 1 ? 1 : -1, y = top - 1 - k / 2;
+      if (k < 18 && y > 0) cell(cxCell + s * (gapEyes + 4 + k / 4) - 1, y, 2 + (k > 8), 1 + (k > 5), dark ? GREY : CREAM);
+    }
+  if (up && st.vibe == 3 && !poked) {
+    int k = (now / 90) % 22;
+    heart(cxCell - side - 9, max(0, top + 8 - k)); heart(cxCell + side + 5, max(0, top + 8 - (k + 11) % 22));
+  }
   if (crumb >= 0) {  // tokens lobbed into his mouth
     for (int i = 0; i < (meal == 5 ? 3 : 4); i++) {
       float k = (crumb - i * 480) / 700.0f;
