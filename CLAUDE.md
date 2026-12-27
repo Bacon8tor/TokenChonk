@@ -9,7 +9,7 @@ is what the code does not tell you.
 
 ## State (26 Dec 2026)
 
-- Source: firmware 1.5.0 and host 1.6.0. Released: host 1.5.0 with firmware 1.4.0, and earlier ones. Other ESP32-S3 boards (4.3" and up) are a later step.
+- Source: firmware 1.5.0 and host 1.6.0. Released: host 1.6.0 with firmware 1.5.0, and earlier ones. Other ESP32-S3 boards (4.3" and up) are a later step.
 - Confirmed on a real Waveshare ESP32-S3-LCD-Driver-Board with the 2.8" round screen without touch (ROUND28):
   detection, picture, colours, USB, being flashed by `flash.py`. Not tried on it: WiFi, Bluetooth.
 - Confirmed on a real 3248S035C with firmware 1.4.0 and host 1.5.0: being flashed by `flash.py`, detection, USB,
