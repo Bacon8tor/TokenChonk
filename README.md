@@ -21,6 +21,13 @@ Drawn by the board's firmware, showing demo data. He gets fatter from one to the
 | ![Clawd on a treadmill at 98% context](docs/images/compacting.png)<br>Compacting | ![Clawd at a campfire at night, slim again](docs/images/idle-night.png)<br>Your turn, at night | ![Clawd asleep under a big clock](docs/images/napping.png)<br>Napping |
 | ![Clawd in a lab coat and glasses next to a bubbling flask](docs/images/testing.png)<br>Running tests | ![A rocket taking off next to Clawd](docs/images/pushing.png)<br>Pushing to git | ![Clawd in a detective hat with a magnifying glass](docs/images/searching.png)<br>Searching |
 
+Moods, the task timer, badges and the game:
+
+| | | |
+| :---: | :---: | :---: |
+| ![Clawd smiling with a medal on his chest](docs/images/medal.png)<br>Three passing test runs in a row | ![Clawd frowning and steaming](docs/images/grumpy.png)<br>Grumpy after three errors | ![Clawd jumping with hearts around him](docs/images/overjoyed.png)<br>You came back after days away |
+| ![Clawd under a parasol, with the text finished 5 min ago](docs/images/timer.png)<br>How long ago the task finished | ![The words Survived 98% context, New badge above Clawd at his laptop](docs/images/badge.png)<br>A new badge | ![A small Clawd with a token, a pizza slice and a bug falling, plus a score and a Close button](docs/images/game.png)<br>Falling tokens |
+
 ## Try him without a board
 
 `clawd pet` opens Clawd in a small window that follows your Claude sessions like a board does. It runs the
@@ -139,7 +146,8 @@ normal prompt stays on the computer and either one can answer. Turn it off with 
   `clawd sound volume 1-3`, `clawd sound quiet 22-8` (the default quiet hours) or `quiet off`.
 - **Levels:** 10 XP for each finished task that used a tool, 15 for a passing test run. Levels unlock
   hats (2, 3, 4, 6, 8, 10) and scenery (3, 5, 7, 9). `clawd outfit auto|none|beanie|...`.
-- **Badges:** 18 of them, such as "100 tests passed", "Survived 98% context" and "Coded past 2 AM". Each gives 25 XP.
+- **Badges:** 18 of them, such as "100 tests passed", "Survived 98% context" and "Coded past 2 AM". Each gives 25 XP
+  and pops up on the screen when you earn it.
   The control panel lists them all, and counts the days in a row with a finished task.
 - **Falling tokens:** choose Play in the hold menu and drag Clawd under them for 45 seconds. Tokens give 1, pizza 3, and bugs
   take 3 away. It closes by itself when Claude needs you. It needs touch.
