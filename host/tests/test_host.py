@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from clawd_cyd import badges, cli, config, context, daemon, flash, links, outside, prompts, secure, sessions, stats, tray
+from clawd_cyd import badges, cli, config, context, daemon, flash, floating, links, outside, prompts, secure, sessions, stats, tray
 from clawd_cyd.sessions import Tracker
 
 
@@ -721,3 +721,26 @@ def test_tray_icon(monkeypatch):
         icon.u.PostMessageW(icon.hwnd, tray.WM_ICON, 1, what)
     icon.close()
     assert done == ["open", "quit"] and not icon.thread.is_alive() and icon.hwnd is None
+
+
+def test_window_buttons(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "HOME", tmp_path)
+    monkeypatch.setattr(config, "CONFIG", tmp_path / "config.json")
+    done = []
+    monkeypatch.setattr(floating, "do", lambda what, page=None: done.append(what) or {"found": True, "pinned": what == "pin"})
+    monkeypatch.setattr(cli, "open_pet", lambda: done.append("open"))
+    d = daemon.Daemon(dict(config.DEFAULTS))
+
+    async def go():
+        for what in ("pin", "move", "open"):
+            assert (await d.panel("POST", "/window", {"do": what}))[0] == 200
+        assert (await d.panel("POST", "/window", {"do": "anything"}))[0] == 400
+        assert (await d.panel("POST", "/window", {"do": ["pin"]}))[0] == 400
+        assert (await d.panel("POST", "/window", {"do": "pin", "page": ["1", 2]}))[0] == 400
+    asyncio.run(go())
+    assert done == ["pin", "move", "open"]
+
+
+def test_no_window_elsewhere(monkeypatch):
+    monkeypatch.setattr(floating.sys, "platform", "linux")
+    assert floating.do("pin") == {"found": False, "pinned": False}

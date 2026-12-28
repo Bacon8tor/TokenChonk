@@ -409,7 +409,7 @@ function showPet() {
 }
 fetch("/clawd.wasm").then(r => Clawd.load(r)).then(p => { pet = p; Clawd.show(p, $("pet"), {tap: m => run("/pet", {tap: m})}); if (S) showPet(); })
   .catch(() => { $("pet").hidden = true; });
-$("petgo").onclick = $("petgo2").onclick = () => open("/pet", "clawd", "width=500,height=370");
+$("petgo").onclick = $("petgo2").onclick = () => S?.tray ? run("/window", {do: "open"}) : open("/pet", "clawd", "width=500,height=370");
 poll();
 </script>
 </body>

@@ -12,6 +12,10 @@ canvas{display:block;width:min(100vw,150vh);aspect-ratio:3/2;touch-action:none;c
 canvas:focus-visible{outline:3px solid #f2c14e;outline-offset:-3px}
 #bar{position:fixed;top:0;right:0;display:flex;gap:6px;padding:6px;opacity:0;transition:opacity .15s}
 body:hover #bar,#bar:focus-within{opacity:1}
+.pinned #bar{left:0;align-items:center;background:#181818e6;cursor:move;touch-action:none;user-select:none}
+#grip{display:none;flex:1;font:13px system-ui,"Segoe UI",sans-serif;color:#f5f0e6;white-space:nowrap;overflow:hidden}
+#size{display:none;position:fixed;right:0;bottom:0;width:22px;height:22px;cursor:nwse-resize;touch-action:none;opacity:0;background:linear-gradient(135deg,transparent 50%,#a8a49a 50%)}
+.pinned #grip{display:block}.pinned #size{display:block}body:hover #size{opacity:1}
 button,#note{font:13px system-ui,"Segoe UI",sans-serif;color:#f5f0e6;background:#181818;border:1px solid #a8a49a;border-radius:8px;padding:5px 10px}
 button{cursor:pointer}button:hover{border-color:#f2c14e}
 :focus-visible{outline:3px solid #f2c14e}
@@ -21,7 +25,8 @@ button{cursor:pointer}button:hover{border-color:#f2c14e}
 </head>
 <body>
 <div id="home"><canvas id="pet" width="480" height="320" role="img" aria-label="Clawd"></canvas></div>
-<div id="bar"><button id="top" hidden>Keep on top</button><button id="panel">Settings</button></div>
+<div id="bar"><span id="grip">Drag to move</span><button id="top" hidden>Keep on top</button><button id="panel">Settings</button><button id="close" hidden>Close</button></div>
+<div id="size" title="Drag to resize"></div>
 <div id="note" role="status">Waking him up...</div>
 <script nonce="%NONCE%" src="/clawd.js"></script>
 <script nonce="%NONCE%">
@@ -58,18 +63,35 @@ async function poll() {
   poll();
 })();
 
-$("panel").onclick = () => open("/", "tokenchonk", "width=1080,height=860");
-// Chrome and Edge can keep a small window above the others.
-if ("documentPictureInPicture" in window) {
-  $("top").hidden = false;
-  $("top").onclick = async () => {
-    const w = await documentPictureInPicture.requestWindow({width: 360, height: 240});
-    w.document.title = "Clawd";
-    for (const s of document.querySelectorAll("style")) w.document.head.append(s.cloneNode(true));
-    w.document.body.append(canvas); view.moved();
-    $("note").textContent = "He is in the small window"; $("note").hidden = false; $("top").hidden = true;
-    w.addEventListener("pagehide", () => { $("home").append(canvas); view.moved(); $("note").hidden = true; $("top").hidden = false; });
-  };
+// On Windows the background program takes the frame off this window and keeps it on top.
+function pinned(on) { document.body.classList.toggle("pinned", on); $("top").textContent = on ? "Unpin" : "Keep on top"; $("close").hidden = !on; }
+const act = what => api("/window", {do: what, page: [innerWidth, innerHeight].map(n => Math.round(n * devicePixelRatio))}).then(r => { pinned(r.pinned); return r; }, () => {});
+for (const [id, what] of [["bar", "move"], ["size", "size"]]) $(id).addEventListener("pointerdown", e => {
+  if (e.button || e.target.closest("button") || !document.body.classList.contains("pinned")) return;
+  e.preventDefault(); act(what);
+});
+$("close").onclick = () => act("close");
+let fitting;
+addEventListener("resize", () => { clearTimeout(fitting); fitting = setTimeout(() => { if (document.body.classList.contains("pinned")) act("fit"); }, 250); });
+// Only asked when it is clicked: just after opening, Windows does not know this window by its name yet.
+$("top").onclick = async () => {
+  const on = !document.body.classList.contains("pinned"), r = await act(on ? "pin" : "unpin");
+  if (on && !r?.pinned) other();
+};
+$("panel").onclick = () => api("/window", {do: "panel"}).catch(() => open("/", "tokenchonk", "width=1080,height=860"));
+const canFloat = "documentPictureInPicture" in window;
+$("top").hidden = !canFloat;
+setTimeout(() => api("/window", {do: "state"}).then(r => { pinned(r.pinned); $("top").hidden = !r.found && !canFloat; }, () => {}), 1500);  // it may have been pinned before a reload
+
+// Elsewhere Chrome and Edge can keep a small window above the others, but it has their bar.
+async function other() {
+  if (!canFloat) return;
+  const w = await documentPictureInPicture.requestWindow({width: 360, height: 240});
+  w.document.title = "Clawd on top";
+  for (const s of document.querySelectorAll("style")) w.document.head.append(s.cloneNode(true));
+  w.document.body.append(canvas); view.moved();
+  $("note").textContent = "He is in the small window"; $("note").hidden = false; $("top").hidden = true;
+  w.addEventListener("pagehide", () => { $("home").append(canvas); view.moved(); $("note").hidden = true; $("top").hidden = false; });
 }
 </script>
 </body>

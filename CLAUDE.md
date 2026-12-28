@@ -9,7 +9,7 @@ is what the code does not tell you.
 
 ## State (26 Dec 2026)
 
-- Source: firmware 1.5.0 and host 1.7.0. Released: host 1.7.0 with firmware 1.5.0, and earlier ones. Other ESP32-S3 boards (4.3" and up) are a later step.
+- Source: firmware 1.5.0 and host 1.7.1. Released: host 1.7.1 with firmware 1.5.0, and earlier ones. Other ESP32-S3 boards (4.3" and up) are a later step.
 - Confirmed on a real Waveshare ESP32-S3-LCD-Driver-Board with the 2.8" round screen without touch (ROUND28):
   detection, picture, colours, USB, being flashed by `flash.py`. Not tried on it: WiFi, Bluetooth.
 - Confirmed on a real 3248S035C with firmware 1.4.0 and host 1.5.0: being flashed by `flash.py`, detection, USB,
@@ -38,6 +38,8 @@ is what the code does not tell you.
   exist in the source, so a source install says it has none. The setup page is in `panel.html` too.
 - `tray.py` is the Windows tray icon: ctypes only, on its own thread inside the daemon. Closing the panel never stopped the daemon; the icon shows that it runs.
   It also draws the icon that `installer/build.py` uses.
+- `floating.py` makes on-screen Clawd frameless and on top on Windows, from outside the browser: it takes the frame style off the Edge or Chrome window and
+  cuts the rest away with a window region. `DWMWA_SYSTEMBACKDROP_TYPE` must be off too, or Windows 11 leaves a pane. It finds the window by the title of `pet.html`.
 - `badges.py` has the badge names and rules; `stats.py` counts and gives XP. Task times go to the board as local seconds (`daemon.local_times`).
 - `web/build_wasm.py` compiles the real firmware to `host/clawd_cyd/clawd.wasm` (needs `pip install ziglang==0.17.1`), with stand-ins for the board in `web/sim`.
   `clawd.js` runs it, in `pet.html` (`/pet`), the panel and the flashing site. Run it after every firmware change; a test compares only the version.

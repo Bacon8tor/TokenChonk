@@ -32,7 +32,8 @@ Moods, the task timer, badges and the game:
 
 `clawd pet` opens Clawd in a small window that follows your Claude sessions like a board does. It runs the
 same firmware, compiled for the browser, so he can be poked and plays the same game. In Edge and Chrome
-**Keep on top** floats him above your other windows. He never answers permission prompts there. It is also
+**Keep on top** floats him above your other windows. On Windows that takes the title bar away too: hover over him to move him by the
+strip at the top, unpin or close him, and drag the bottom right corner to change his size. He never answers permission prompts there. It is also
 in the Start menu as **Clawd on screen**, and on the control panel. It works with or without a board.
 
 ## Set up on Windows

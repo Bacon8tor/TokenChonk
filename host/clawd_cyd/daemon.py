@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, badges, config, demo, flash, links, outside, prompts, secure, stats, tray
+from . import __version__, badges, config, demo, flash, floating, links, outside, prompts, secure, stats, tray
 from .sessions import WORKING, Tracker
 
 log = logging.getLogger("clawd")
@@ -181,6 +181,17 @@ class Daemon:
                 return 400, {"error": "not from here"}
             self.on_event(tap)
             return 200, {"ok": True}
+        if path == "/window":  # on-screen Clawd's own window
+            what = body.get("do")
+            if what in ("open", "panel"):
+                from . import cli
+                await asyncio.to_thread(cli.open_pet if what == "open" else cli.open_panel)
+                return 200, {"ok": True}
+            page = body.get("page")
+            if what not in ("state", "pin", "unpin", "fit", "move", "size", "close") or page is not None and not (
+                    isinstance(page, list) and len(page) == 2 and all(type(n) is int and 0 < n < 20000 for n in page)):
+                return 400, {"error": "unknown"}
+            return 200, await asyncio.to_thread(floating.do, what, page)
         if path == "/view":
             self.on_event("view " + (str(body.get("id") or "") or "auto"))
             return 200, {"ok": True}
@@ -632,8 +643,13 @@ class Daemon:
         try:
             while True:
                 icon.say(tray.describe(self.tracker.snapshot(), self.link.name if self.link else None))
+                try:
+                    await asyncio.to_thread(floating.keep)
+                except Exception:  # the icon matters more
+                    log.exception("on-screen Clawd's window")
                 await asyncio.sleep(2)
         finally:
+            floating.keep(stop=True)
             icon.close()
 
     async def pause(self, secs):
