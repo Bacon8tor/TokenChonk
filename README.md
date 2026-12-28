@@ -1,5 +1,7 @@
 # TokenChonk
 
+![Clawd thinking, typing, running commands, directing mini Clawds, testing, waving for attention and celebrating, fatter each time, until a treadmill slims him down](docs/images/demo.gif)
+
 A desk buddy for Claude Code on an ESP32 Cheap Yellow Display or a round Waveshare screen. He eats tokens and gets chonky:
 the pet, Clawd, acts out what Claude is doing and **gets fatter as the context window fills up**. When Claude compacts,
 he hits the treadmill and slims down. Works from Windows or Linux over USB, WiFi or Bluetooth.
