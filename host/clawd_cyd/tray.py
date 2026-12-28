@@ -10,7 +10,8 @@ from ctypes import wintypes as w
 log = logging.getLogger("clawd")
 WM_DESTROY, WM_CLOSE, WM_CONTEXTMENU, WM_TIMER, WM_LBUTTONUP, WM_RBUTTONUP = 2, 0x10, 0x7B, 0x113, 0x202, 0x205
 WM_ICON, WM_TEXT = 0x8001, 0x8002  # our own: something happened on the icon, the text changed
-OPEN, PET, QUIT = 1, 2, 3
+OPEN, PET, QUIT, UPDATE = 1, 2, 3, 4
+BALLOON_CLICKED = 0x405
 CHROMIUM = "Chrome_WidgetWin_1"  # window class of Edge and Chrome
 
 
@@ -80,9 +81,10 @@ def to_front(title: str) -> bool:
 
 
 class Tray:
-    """actions: what to do for OPEN, PET and QUIT. They run on the icon's thread."""
+    """actions: what to do for OPEN, PET, UPDATE and QUIT. They run on the icon's thread."""
     def __init__(self, actions: dict):
         self.actions, self.text, self.hwnd, self.shown = actions, "TokenChonk", None, False
+        self.update = ""  # the version on offer
         self.ready = threading.Event()
         self.thread = threading.Thread(target=self.main, name="tray", daemon=True)
         self.thread.start()
@@ -93,6 +95,14 @@ class Tray:
             self.text = text
             if self.hwnd:
                 self.u.PostMessageW(self.hwnd, WM_TEXT, 0, 0)
+
+    def tell(self, title: str, text: str):
+        """A Windows notification; clicking it opens the control panel."""
+        self.ready.wait(2)
+        if self.shown:
+            d = IconData(cbSize=ctypes.sizeof(IconData), hWnd=self.hwnd, uID=1, uFlags=0x10, dwInfoFlags=0x4, hBalloonIcon=self.icon)
+            d.szInfoTitle, d.szInfo = title[:63], text[:255]
+            self.notify(1, ctypes.byref(d))
 
     def close(self):
         self.ready.wait(2)
@@ -155,7 +165,7 @@ class Tray:
     def on_message(self, hwnd, msg, wp, lp):
         try:
             if msg == WM_ICON:
-                if lp == WM_LBUTTONUP:
+                if lp in (WM_LBUTTONUP, BALLOON_CLICKED):
                     self.act(OPEN)
                 elif lp in (WM_RBUTTONUP, WM_CONTEXTMENU):
                     self.menu()
@@ -176,6 +186,7 @@ class Tray:
     def menu(self):
         m, at = self.u.CreatePopupMenu(), w.POINT()
         for flags, item, text in ((3, 0, self.text.split("\n")[0].replace("&", "&&")), (0x800, 0, None),  # greyed, separator
+                                  *([(0, UPDATE, f"Update to {self.update}")] if self.update else []),
                                   (0, OPEN, "Open control panel"), (0, PET, "Clawd on screen"), (0x800, 0, None), (0, QUIT, "Quit")):
             self.u.AppendMenuW(m, flags, item, text)
         self.u.SetMenuDefaultItem(m, OPEN, 0)
@@ -187,5 +198,5 @@ class Tray:
             self.act(pick)
 
     def act(self, what):
-        log.info("tray: %s", {OPEN: "open", PET: "pet", QUIT: "quit"}[what])
+        log.info("tray: %s", {OPEN: "open", PET: "pet", QUIT: "quit", UPDATE: "update"}[what])
         self.actions[what]()

@@ -47,8 +47,9 @@ and the Waveshare ESP32-S3-LCD-Driver-Board with a 2.8" round screen.
 2. Plug in the board and follow the setup page. It puts Clawd on the board (replacing what was there),
    connects Claude Code, and can put the board on your WiFi.
 
-Everything is included and nothing needs administrator rights. To update, open a newer installer; if the
-board needs an update too, the control panel says so. Removing TokenChonk in Windows Settings also takes
+Everything is included and nothing needs administrator rights. When there is a newer version, a notification
+and the control panel say so: click **Update** and it downloads, installs and restarts by itself. Opening a newer installer
+works too. If the board needs an update too, the control panel says so. Removing TokenChonk in Windows Settings also takes
 its hooks out of Claude. Your TokenChonk settings stay in `.clawd-cyd` in your user folder.
 
 `dist/` is where `python installer/build.py` puts the installer (needs PlatformIO and Inno Setup 6).
@@ -180,12 +181,15 @@ Run `clawd stop` before flashing, because it holds the serial port.
 
 ## What is sent
 
-Only to the board: project folder name, file name or Claude's short description of the step,
+To the board: project folder name, file name or Claude's short description of the step,
 token counts, limits and your daily totals. When Claude asks permission, the command or edit itself is
 sent too, encrypted, and your answer comes back signed, so nobody on the network can read the
 command or fake an Allow. The rest is not encrypted. WiFi and Bluetooth connections are
 authenticated, but someone on your network could read those labels. WiFi
 details are only accepted over USB, and are stored unencrypted on the board.
+
+Once a day TokenChonk asks GitHub for the newest version number. That sends nothing about you or your projects, but GitHub
+sees your internet address, as with any website. Turn it off in the control panel under **Updates**.
 
 ## Boards
 

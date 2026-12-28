@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, badges, config, demo, flash, floating, links, outside, prompts, secure, stats, tray
+from . import __version__, badges, config, demo, flash, floating, links, outside, prompts, secure, stats, tray, updates
 from .sessions import WORKING, Tracker
 
 log = logging.getLogger("clawd")
@@ -19,9 +19,10 @@ HEARTBEAT = 5
 USB_RECHECK = 20
 ASK_SECS = 280  # just under the hook's own 300 second limit
 WEATHER_SECS = 20 * 60
+UPDATE_SECS = 24 * 3600
 BOARD_COMMANDS = ("flip", "poke", "bright", "wifi", "cal", "board")
 SETTABLE = {"approve": bool, "sound": bool, "volume": int, "quiet": str, "dim": bool, "outfit": str, "place": dict,
-            "ha_url": str, "ha_token": str, "ha_buttons": list, "ha_alert": str, "clock24": bool}
+            "ha_url": str, "ha_token": str, "ha_buttons": list, "ha_alert": str, "clock24": bool, "updates": bool}
 
 
 def claude_settings() -> dict:
@@ -50,8 +51,14 @@ def local_times(snap: dict) -> dict:
 
 
 class Daemon:
-    def __init__(self, cfg: dict, port=config.PORT, icon=False):
+    def __init__(self, cfg: dict, port=config.PORT, icon=False, updates=False):
         self.icon = icon  # show one next to the Windows clock
+        self.look = updates  # look for new versions now and then
+        self.tray: tray.Tray | None = None
+        self.release: dict = {}  # the newest one, if it is newer than this
+        self.looked = -1e9
+        self.update = {"on": False, "pct": 0, "error": ""}
+        self.update_job: asyncio.Task | None = None
         self.cfg, self.port = cfg, port
         self.stats = stats.Stats()
         self.tracker = Tracker(settings=claude_settings, full_override=cfg["full_at"], stats=self.stats)
@@ -95,6 +102,8 @@ class Daemon:
                 status = 403
             elif path in PAGES and method == "GET":
                 status, body, extra = self.page(PAGES[path])
+                if path == "/" and self.look and self.cfg["updates"] and time.monotonic() - self.looked > 3600:
+                    self.background_task(self.find_update())
             elif path in FILES and method == "GET":
                 status, body, kind = 200, (HERE / path[1:]).read_bytes(), FILES[path]
                 extra = "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\n"
@@ -157,7 +166,9 @@ class Daemon:
                                                           "alert": c["ha_alert"]},
                          "set": {**{k: c[k] for k in ("approve", "sound", "volume", "quiet", "dim", "bright", "outfit", "clock24")},
                                  **{k: v for k, v in (self.link.hello if self.link else {}).items() if k == "bright"}},  # each board has its own
-                         "unit": c["place"].get("unit", ""), "setup": c["setup"], "tray": self.icon}
+                         "unit": c["place"].get("unit", ""), "setup": c["setup"], "tray": self.icon,
+                         "update": {**self.update, "have": __version__, "new": self.release.get("version", ""), "can": updates.installed(), "auto": c["updates"],
+                                    "later": c["update_later"] == self.release.get("version"), "notes": updates.SITE}}
         if method == "GET" and path == "/setup":
             return 200, await self.setup_state()
         if method != "POST":
@@ -165,6 +176,14 @@ class Daemon:
         if path == "/setup":
             self.change({"setup": bool(body.get("done"))})
             return 200, {"ok": True}
+        if path == "/update":
+            if body.get("do") == "check":
+                await self.find_update()
+                return (503, {"error": self.update["error"]}) if self.update["error"] else (200, {"new": self.release.get("version", "")})
+            if body.get("do") == "later":
+                self.change({"update_later": self.release.get("version", "")})
+                return 200, {"ok": True}
+            return self.start_update() if body.get("do") == "install" else (400, {"error": "unknown"})
         if path == "/flash":
             return self.start_flash(body)
         if path == "/config":
@@ -251,6 +270,8 @@ class Daemon:
             return 400, {"error": "that board is no longer plugged in"}
         if self.flash["on"]:
             return 409, {"error": "already writing to the board"}
+        if self.update["on"]:
+            return 409, {"error": "TokenChonk is being updated; wait a moment"}
         self.flash = {"on": True, "pct": 0, "error": ""}
         self.parked.clear()
         self.wake.set()
@@ -272,6 +293,66 @@ class Daemon:
             self.usb_error = ""
             self.flash = {"on": False, "pct": 0 if error else 100, "error": error}
             self.wake.set()
+
+    # ---- new versions -----------------------------------------------------
+    async def find_update(self):
+        if self.update["on"]:
+            return
+        self.looked, self.update["error"] = time.monotonic(), ""
+        try:
+            got = await asyncio.to_thread(updates.latest)
+        except updates.UpdateError as e:
+            log.info("looking for updates: %s", e)
+            self.update["error"] = str(e)
+            return
+        self.release = got if updates.newer(got["version"]) else {}
+        if self.tray:
+            self.tray.update = self.release.get("version", "") if updates.installed() else ""
+        if self.release and self.tray and self.cfg["update_told"] != got["version"]:
+            self.change({"update_told": got["version"]})
+            self.tray.tell(f"TokenChonk {got['version']} is ready", "Click here to see it in the control panel.")
+
+    async def watch_updates(self):
+        await asyncio.sleep(5)  # the network and the icon may not be there yet
+        await asyncio.to_thread(updates.clean)
+        while True:
+            if self.cfg["updates"] and time.monotonic() - self.looked > UPDATE_SECS:
+                await self.find_update()
+                if self.update["error"]:
+                    self.looked = time.monotonic() - UPDATE_SECS + 1800  # offline: try again in half an hour
+            await asyncio.sleep(60)
+
+    def start_update(self):
+        if not self.release or not updates.installed():
+            return 400, {"error": "there is no update to install"}
+        if self.flash["on"]:
+            return 409, {"error": "the board is being written; wait until that is done"}
+        if self.update["on"]:
+            return 409, {"error": "already updating"}
+        self.update = {"on": True, "pct": 0, "error": ""}
+        self.update_job = asyncio.create_task(self.install_update())
+        return 200, {"ok": True}
+
+    async def install_update(self):
+        def progress(pct):
+            if self.stop.is_set():
+                raise updates.UpdateError("stopped")
+            self.update["pct"] = pct
+        error = ""
+        try:
+            setup = await asyncio.to_thread(updates.download, self.release, progress)
+            self.update["pct"] = 100
+            log.info("starting %s", setup.name)
+            p = updates.launch(setup)
+            while p.poll() is None:  # it stops this program first, so normally this never ends
+                await asyncio.sleep(1)
+            error = f"setup did not finish (code {p.returncode}); get the new version from GitHub"
+        except updates.UpdateError as e:
+            error = str(e)
+        except OSError as e:
+            error = f"the setup file could not be started: {e.strerror}"
+        log.warning("update: %s", error)
+        self.update = {"on": False, "pct": 0, "error": error}
 
     async def panel_ha(self, body):
         """setup: address and token. save: chosen buttons and alert light. Always answers with what can be chosen."""
@@ -368,6 +449,11 @@ class Daemon:
     def change(self, new: dict):
         self.cfg.update(new)
         config.save(self.cfg)
+
+    def background_task(self, job):
+        t = asyncio.create_task(job)
+        self.jobs.add(t)
+        t.add_done_callback(self.jobs.discard)
 
     def background(self, fn, *args):
         """Slow network work, away from the screen updates."""
@@ -639,7 +725,11 @@ class Daemon:
     async def watch_tray(self):
         from . import cli
         loop = asyncio.get_running_loop()
-        icon = tray.Tray({tray.OPEN: cli.open_panel, tray.PET: cli.open_pet, tray.QUIT: lambda: loop.call_soon_threadsafe(self.stop.set)})
+
+        def update():
+            loop.call_soon_threadsafe(self.start_update)
+            cli.open_panel()  # shows how it is going
+        icon = self.tray = tray.Tray({tray.OPEN: cli.open_panel, tray.PET: cli.open_pet, tray.UPDATE: update, tray.QUIT: lambda: loop.call_soon_threadsafe(self.stop.set)})
         try:
             while True:
                 icon.say(tray.describe(self.tracker.snapshot(), self.link.name if self.link else None))
@@ -649,6 +739,7 @@ class Daemon:
                     log.exception("on-screen Clawd's window")
                 await asyncio.sleep(2)
         finally:
+            self.tray = None
             floating.keep(stop=True)
             icon.close()
 
@@ -671,6 +762,7 @@ class Daemon:
         stopper = asyncio.create_task(self.stop.wait())
         weather = asyncio.create_task(self.watch_weather())
         icon = asyncio.create_task(self.watch_tray()) if self.icon else None
+        news = asyncio.create_task(self.watch_updates()) if self.look else None
         await asyncio.wait({task, stopper}, return_when=asyncio.FIRST_COMPLETED)
         if self.flash_job and not self.flash_job.done():  # never leave a board half written
             await asyncio.wait({self.flash_job}, timeout=300)
@@ -678,8 +770,9 @@ class Daemon:
         self.wake.set()
         server.close()
         weather.cancel()
-        if icon:
-            icon.cancel()
+        for t in (icon, news, self.update_job):
+            if t:
+                t.cancel()
         if self.demo_job:
             self.demo_job.cancel()
         for a in self.asks.values():
@@ -698,7 +791,7 @@ def run(foreground=False):
     log.addHandler(handler)
     log.setLevel(logging.INFO)
     try:
-        asyncio.run(Daemon(config.load(), icon=sys.platform == "win32").run())
+        asyncio.run(Daemon(config.load(), icon=sys.platform == "win32", updates=True).run())
     except KeyboardInterrupt:
         pass
     except Exception:

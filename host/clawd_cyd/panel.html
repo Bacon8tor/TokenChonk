@@ -30,6 +30,7 @@ p{margin:4px 0}.soft{color:var(--soft)}.small{font-size:13px}
 button,select,input{font:inherit;color:inherit}
 button{background:none;border:1px solid var(--soft);border-radius:8px;padding:7px 14px;cursor:pointer}
 button:hover{border-color:var(--act);color:var(--act)}
+a.btn{border:1px solid var(--soft);border-radius:8px;padding:7px 14px;color:inherit;text-decoration:none}a.btn:hover{border-color:var(--act);color:var(--act)}
 button.main{background:var(--act);border-color:var(--act);color:var(--onact);font-weight:600}
 button:disabled{opacity:.5;cursor:default}
 select,input:not([type=checkbox],[type=range]){background:var(--bg);border:1px solid var(--soft);border-radius:8px;padding:7px 10px}
@@ -95,6 +96,10 @@ label.f{display:block;margin-top:10px}label.f span{display:block;font-size:13px;
 <main id="panel" hidden>
 <header class="wide row" style="border:0;padding:0"><h1>TokenChonk</h1><span id="link" class="pill" role="status">Connecting</span></header>
 
+<section class="card wide" id="news" hidden><h2 id="newsname"></h2><p id="newstext" class="soft" role="status" style="margin:0"></p>
+  <div id="newsbar" class="bar" role="progressbar" aria-label="Downloading the update" aria-valuemin="0" aria-valuemax="100" hidden><i id="newspct" style="background:var(--clay)"></i></div>
+  <div class="btns" id="newsbtns"><button class="main" id="update">Update</button><a class="btn" id="notes" target="_blank" rel="noreferrer">What's new</a><button id="later">Later</button></div></section>
+
 <section class="card wide" id="hero">
   <canvas id="pet" width="480" height="320" role="img" aria-label="Clawd"></canvas>
   <div id="now">
@@ -158,6 +163,9 @@ label.f{display:block;margin-top:10px}label.f span{display:block;font-size:13px;
 
 <section class="card"><h2>Claude Code</h2>
   <div class="row"><label for="hooked">Follow my Claude sessions<div class="soft small">Adds or removes the hooks in Claude's settings</div></label><input id="hooked" class="sw" type="checkbox" role="switch"></div></section>
+<section class="card"><h2>Updates</h2>
+  <div class="row"><span id="have"></span><button id="check">Check now</button></div>
+  <div class="row"><label for="updates">Look for updates<div class="soft small">Asks GitHub once a day. Nothing is installed until you say so.</div></label><input id="updates" class="sw" type="checkbox" role="switch"></div></section>
 <p id="tray" class="wide soft small" hidden>You can close this window. Clawd keeps running, and his icon next to the clock opens it again.</p>
 </main>
 <div id="toast" role="status"></div>
@@ -221,6 +229,15 @@ function show() {
     if (focus) $("sessions").querySelector(`[data-sid="${CSS.escape(focus)}"]`)?.focus();
   }
   $("tray").hidden = !S.tray;
+  const u = S.update;
+  $("news").hidden = !u.new || u.later && !u.on && !u.error;
+  $("newsname").textContent = u.on ? "Updating to " + u.new : "TokenChonk " + u.new + " is ready";
+  $("newstext").textContent = u.on ? (u.pct < 100 ? "Downloading, " + u.pct + "%" : "Installing. Clawd is back in a moment.") : u.error ? "That did not work: " + u.error + "."
+    : u.can ? "You have " + u.have + ". Your settings and the board's pairing are kept." : "You have " + u.have + ", set up from source. Get the new version from GitHub.";
+  $("newsbar").hidden = !u.on; $("newspct").style.width = u.pct + "%"; $("newsbar").setAttribute("aria-valuenow", u.pct);
+  $("newsbtns").hidden = u.on; $("update").hidden = !u.can; $("notes").href = u.notes + "/tag/v" + u.new;
+  $("have").textContent = "Version " + u.have + (u.new ? ". " + u.new + " is ready." : ""); $("check").hidden = u.on;
+  put("updates", u.auto, "checked");
   $("nosess").hidden = S.sessions.length > 0; $("auto").hidden = S.sessions.length < 2;
 
   $("lv").textContent = "Level " + x.lv + ", " + x.xp + "% to the next"; bar("lvbar", x.xp, true);
@@ -282,7 +299,7 @@ async function poll() {
     $("setup").hidden = !setup; $("panel").hidden = setup;
     show(); if (setup) showSetup();
   }
-  catch (e) { if (++lost > 1) { $("link").textContent = "Background program not running"; $("link").className = "pill err"; } }
+  catch (e) { if (++lost > 1) { const up = S?.update.on; $("link").textContent = up ? "Updating" : "Background program not running"; $("link").className = up ? "pill poor" : "pill err"; } }
 }
 const older = (a, b) => { const [x, y] = [a, b].map(v => v.split(".").map(Number)); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false; };
 
@@ -339,7 +356,11 @@ function setting(id, get, path = "/config", wrap = v => ({[id]: v})) {
   $(id).onchange = () => { busyUntil[id] = Date.now() + 1200; run(path, wrap(get($(id)))); };
 }
 const checked = e => e.checked, value = e => e.value;
-for (const k of ["approve", "dim", "sound", "clock24"]) setting(k, checked);
+for (const k of ["approve", "dim", "sound", "clock24", "updates"]) setting(k, checked);
+$("update").onclick = () => run("/update", {do: "install"});
+$("later").onclick = () => run("/update", {do: "later"});
+$("check").onclick = async () => { $("check").disabled = true; const r = await run("/update", {do: "check"}); $("check").disabled = false;
+  if (r) toast(r.new ? "Version " + r.new + " is ready" : "You have the newest version"); if (r?.new) scrollTo(0, 0); };
 setting("outfit", value); setting("volume", e => +e.value);
 setting("bright", e => +e.value, "/board", v => ({t: "bright", v}));
 setting("mode", value, "/link", link => ({link}));

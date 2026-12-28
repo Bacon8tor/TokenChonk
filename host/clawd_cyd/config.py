@@ -43,6 +43,9 @@ DEFAULTS = {
     "ha_url": "",
     "ha_token": "",
     "ha_buttons": [],
+    "updates": True,  # ask GitHub once a day if there is a newer version
+    "update_later": "",  # do not offer this version again on top of the panel
+    "update_told": "",  # a notification was shown for this version
     "setup": False,  # the setup page was finished or skipped
     "ha_alert": "",  # light that flashes when Claude needs you
 }

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from clawd_cyd import badges, cli, config, context, daemon, flash, floating, links, outside, prompts, secure, sessions, stats, tray
+from clawd_cyd import badges, cli, config, context, daemon, flash, floating, links, outside, prompts, secure, sessions, stats, tray, updates
 from clawd_cyd.sessions import Tracker
 
 
@@ -744,3 +744,92 @@ def test_window_buttons(tmp_path, monkeypatch):
 def test_no_window_elsewhere(monkeypatch):
     monkeypatch.setattr(floating.sys, "platform", "linux")
     assert floating.do("pin") == {"found": False, "pinned": False}
+
+
+# ---- updates --------------------------------------------------------------
+@pytest.fixture
+def releases(tmp_path, monkeypatch):
+    """A pretend GitHub with version 99.0.0."""
+    import http.server
+    import io
+    import threading
+    import zipfile
+    raw = io.BytesIO()
+    with zipfile.ZipFile(raw, "w") as z:
+        z.writestr("TokenChonk-Setup-99.0.0.exe", b"setup" * 100_000)
+    web = {"zip": raw.getvalue(), "tag": "v99.0.0", "sha": "sha256:" + hashlib.sha256(raw.getvalue()).hexdigest()}
+
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            out = web["zip"] if self.path == "/download/v99.0.0/TokenChonk-Setup-99.0.0.zip" else json.dumps(
+                {"tag_name": web["tag"], "assets": [{"name": "TokenChonk-Setup-99.0.0.zip", "digest": web["sha"]}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_port}"
+    monkeypatch.setattr(updates, "FEED", url + "/latest")
+    monkeypatch.setattr(updates, "SITE", url)
+    monkeypatch.setattr(config, "HOME", tmp_path)
+    monkeypatch.setattr(config, "CONFIG", tmp_path / "config.json")
+    yield web
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_versions():
+    assert updates.newer("1.10.0", "1.9.9") and updates.newer("2.0.0", "1.9.9")
+    assert not updates.newer("1.7.1", "1.7.1") and not updates.newer("1.7.0", "1.7.1")
+
+
+def test_update_download(releases):
+    seen, got = [], updates.latest()
+    assert got["version"] == "99.0.0"
+    setup = updates.download(got, seen.append)
+    assert setup.name == "TokenChonk-Setup-99.0.0.exe" and setup.read_bytes() == b"setup" * 100_000 and seen
+    with pytest.raises(updates.UpdateError, match="damaged"):
+        updates.download({**got, "sha": "0" * 64}, seen.append)
+    assert not updates.folder().exists()  # nothing is left that could be run
+    releases["sha"] = None
+    with pytest.raises(updates.UpdateError, match="checksum"):
+        updates.download(updates.latest(), seen.append)
+    for tag in ("nightly", "v1.2", "v1.2.3/../x", None):
+        releases["tag"] = tag
+        with pytest.raises(updates.UpdateError):
+            updates.latest()
+
+
+def test_update_needs_a_click(releases, monkeypatch):
+    ran = []
+
+    class Setup:
+        returncode = 2
+
+        def poll(self):
+            return 2
+    monkeypatch.setattr(updates, "launch", lambda setup: ran.append(setup.name) or Setup())
+    d = daemon.Daemon(dict(config.DEFAULTS))
+
+    async def go():
+        ask = lambda what: d.panel("POST", "/update", {"do": what})  # noqa: E731
+        assert (await ask("install"))[0] == 400  # nothing found yet
+        assert (await ask("check")) == (200, {"new": "99.0.0"})
+        monkeypatch.setattr(updates, "installed", lambda: False)
+        assert (await ask("install"))[0] == 400  # a copy from source
+        monkeypatch.setattr(updates, "installed", lambda: True)
+        d.flash["on"] = True
+        assert (await ask("install"))[0] == 409
+        d.flash["on"] = False
+        assert not ran
+        assert (await ask("later"))[0] == 200 and d.cfg["update_later"] == "99.0.0"
+        assert (await ask("install"))[0] == 200 and (await ask("install"))[0] == 409
+        await d.update_job
+        assert ran == ["TokenChonk-Setup-99.0.0.exe"] and not d.update["on"] and "did not finish" in d.update["error"]
+        releases["tag"] = "v0.0.1"
+        assert (await ask("check")) == (200, {"new": ""})
+    asyncio.run(go())

@@ -9,7 +9,7 @@ is what the code does not tell you.
 
 ## State (26 Dec 2026)
 
-- Source: firmware 1.5.0 and host 1.7.1. Released: host 1.7.1 with firmware 1.5.0, and earlier ones. Other ESP32-S3 boards (4.3" and up) are a later step.
+- Source: firmware 1.5.0 and host 1.8.0. Released: host 1.8.0 with firmware 1.5.0, and earlier ones. Other ESP32-S3 boards (4.3" and up) are a later step.
 - Confirmed on a real Waveshare ESP32-S3-LCD-Driver-Board with the 2.8" round screen without touch (ROUND28):
   detection, picture, colours, USB, being flashed by `flash.py`. Not tried on it: WiFi, Bluetooth.
 - Confirmed on a real 3248S035C with firmware 1.4.0 and host 1.5.0: being flashed by `flash.py`, detection, USB,
@@ -40,6 +40,9 @@ is what the code does not tell you.
   It also draws the icon that `installer/build.py` uses.
 - `floating.py` makes on-screen Clawd frameless and on top on Windows, from outside the browser: it takes the frame style off the Edge or Chrome window and
   cuts the rest away with a window region. `DWMWA_SYSTEMBACKDROP_TYPE` must be off too, or Windows 11 leaves a pane. It finds the window by the title of `pet.html`.
+- `updates.py` offers the newest GitHub release and, in installer copies, runs its setup file with `/SILENT` after a click. It needs the release tag `vX.Y.Z` with
+  `TokenChonk-Setup-X.Y.Z.zip` holding the `.exe` of the same name, so keep publishing them that way. It checks the SHA-256 GitHub lists. Never let it install without a click.
+  To test it, build with `/DName=... /DPet=... /DId=...` in `tokenchonk.iss`, so the test copy leaves the real one alone.
 - `badges.py` has the badge names and rules; `stats.py` counts and gives XP. Task times go to the board as local seconds (`daemon.local_times`).
 - `web/build_wasm.py` compiles the real firmware to `host/clawd_cyd/clawd.wasm` (needs `pip install ziglang==0.17.1`), with stand-ins for the board in `web/sim`.
   `clawd.js` runs it, in `pet.html` (`/pet`), the panel and the flashing site. Run it after every firmware change; a test compares only the version.
