@@ -7,7 +7,7 @@ Desk buddy for Claude Code on ESP32 "Cheap Yellow Display" boards (2.4" to 3.5",
 and round 480x480 Waveshare screens (ESP32-S3). README.md is the user guide; this file
 is what the code does not tell you.
 
-## State (26 Dec 2026)
+## State (28 Dec 2026)
 
 - Source: firmware 1.5.0 and host 1.8.0. Released: host 1.8.0 with firmware 1.5.0, and earlier ones. Other ESP32-S3 boards (4.3" and up) are a later step.
 - Confirmed on a real Waveshare ESP32-S3-LCD-Driver-Board with the 2.8" round screen without touch (ROUND28):
@@ -15,10 +15,11 @@ is what the code does not tell you.
 - Confirmed on a real 3248S035C with firmware 1.4.0 and host 1.5.0: being flashed by `flash.py`, detection, USB,
   WiFi on a real network (briefly), touch, the drawing, Allow and Deny on a test prompt. Bluetooth was confirmed with 1.2.0 only.
 - Confirmed on that 3248S035C with firmware 1.5.0: USB, WiFi, and the drawing of the test, push, search, mood, timer and badge screens.
-  Not tried on a board: the falling tokens game by touch, and installing from the web page (`web/`).
+  Not tried on a board: the falling tokens game by touch.
+- Reported working by the owner on a real 2432S024R and 2432S028R (28 Dec): flashing, the picture, and touch with the five-cross calibration.
+  The web page (`web/`) flashed at least one of them. Not reported on either: Allow and Deny, WiFi.
 - On 26 Dec the 3248S035C did not enter flashing mode from the reset lines (it kept booting normally); holding BOOT worked.
-- The 320x240 pages and the calibration have only run in a PC simulation.
-- Built, never tried on hardware: the round 2.1" (ROUND21), any round screen with touch, 3248S035R, 2432S024 C/R, 2432S028R, 2432S028R v3, JC2432W328C, 2432S032 C/R.
+- Built, never tried on hardware: the round 2.1" (ROUND21), any round screen with touch, 3248S035R, 2432S024C, 2432S028R v3, JC2432W328C, 2432S032 C/R.
   Do not call any of them working until someone ran it on one. README has the same table.
 - Not yet tried for real: a genuine Claude permission prompt answered from the screen, the speaker,
   a live Home Assistant, Linux with the board attached.

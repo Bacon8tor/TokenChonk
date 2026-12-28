@@ -39,8 +39,8 @@ in the Start menu as **Clawd on screen**, and on the control panel. It works wit
 ## Set up on Windows
 
 You need a "Cheap Yellow Display", a touchscreen board with an ESP32, from the list under [Boards](#boards),
-and a USB cable that carries data. Two have been tested on real hardware: the ESP32-3248S035C (3.5")
-and the Waveshare ESP32-S3-LCD-Driver-Board with a 2.8" round screen.
+and a USB cable that carries data. Four have been tested on real hardware: the ESP32-3248S035C (3.5"),
+the ESP32-2432S028R (2.8"), the ESP32-2432S024R (2.4") and the Waveshare ESP32-S3-LCD-Driver-Board with a 2.8" round screen.
 
 1. Open `TokenChonk-Setup-<version>.exe`. The app is not signed, so Windows may say it protected your PC:
    choose **More info**, then **Run anyway**, if you trust where you got it.
@@ -199,8 +199,9 @@ There is one firmware for the plain ESP32 boards and one for the round ESP32-S3 
 |---|---|---|
 | ESP32-3248S035C | 3.5", 480x320, ST7796 | **tested, works** |
 | ESP32-3248S035R | 3.5", 480x320, ST7796 | built, untested |
-| ESP32-2432S024C, R | 2.4", 320x240, ILI9341 | built, untested |
-| ESP32-2432S028R | 2.8", 320x240, ILI9341 | built, untested |
+| ESP32-2432S024R | 2.4", 320x240, ILI9341 | **tested, works** |
+| ESP32-2432S024C | 2.4", 320x240, ILI9341 | built, untested |
+| ESP32-2432S028R | 2.8", 320x240, ILI9341 | **tested, works** |
 | ESP32-2432S028R with two USB ports (v3) | 2.8", 320x240, ST7789 | built, untested |
 | Guition JC2432W328C | 2.8", 320x240, ST7789 | built, untested |
 | ESP32-2432S032C, R | 3.2", 320x240, ST7789 | built, untested |
