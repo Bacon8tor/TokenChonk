@@ -71,7 +71,7 @@ label.f{display:block;margin-top:10px}label.f span{display:block;font-size:13px;
 <section class="card step" id="s2"><span class="n" aria-hidden="true">2</span><h2>Put Clawd on it</h2>
   <p id="t2" role="status"></p>
   <div id="flashbox" hidden>
-    <label class="check"><input type="checkbox" id="mine"><span>This is a "Cheap Yellow Display" with a plain ESP32 (2.4" to 3.5", see the list in the README), and everything on it can be replaced.</span></label>
+    <label class="check" id="minebox"><input type="checkbox" id="mine"><span>This is a "Cheap Yellow Display" (2.4" to 3.5") or a round Waveshare screen from the list in the README, and everything on it can be replaced.</span></label>
     <div class="btns"><button class="main" id="flash" disabled>Put Clawd on the board</button></div></div>
   <div id="flashing" hidden><div class="bar" role="progressbar" aria-label="Writing to the board" aria-valuemin="0" aria-valuemax="100" id="flashpb"><i id="flashbar" style="background:var(--clay);transition:width .3s"></i></div></div>
   <div id="model2"><div class="row"><label for="kind2">Board type<div class="soft small">Change it if the screen is blank or wrong. Needs USB.</div></label><select id="kind2"></select></div>
@@ -365,7 +365,8 @@ function showSetup() {
   $("t2").textContent = two; $("t2").className = bad ? "err" : "";
   $("flashbox").hidden = !ask; $("flashing").hidden = !f.on;
   $("flashbar").style.width = f.pct + "%"; $("flashpb").setAttribute("aria-valuenow", f.pct);
-  $("flash").disabled = !$("mine").checked;
+  $("minebox").hidden = !!old;  // it has Clawd already, so there is nothing to ask
+  $("flash").disabled = !old && !$("mine").checked;
   $("flash").textContent = f.error || f.pct === 100 ? "Try again" : old ? "Update the board" : "Put Clawd on the board";
   $("t3").textContent = S.hooked ? "Connected. Claude sessions you start from now on show up on the screen." : "This lets Clawd see what Claude is doing. It adds a few lines to Claude's settings and keeps a copy of the original.";
   $("noclaude").hidden = P.claude; $("hookgo").hidden = S.hooked;
@@ -377,7 +378,7 @@ function showSetup() {
   $("finish").disabled = f.on;
 }
 $("port").onchange = () => { $("mine").checked = false; poll(); };
-$("mine").onchange = () => { $("flash").disabled = !$("mine").checked; };
+$("mine").onchange = showSetup;
 $("flash").onclick = () => { $("flash").disabled = true; run("/flash", {port: $("port").value}); };
 $("hookgo").onclick = () => run("/hooks", {on: true});
 $("finish").onclick = async () => { redo = false; await run("/setup", {done: true}); scrollTo(0, 0); };
