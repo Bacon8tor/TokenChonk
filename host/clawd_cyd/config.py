@@ -26,8 +26,9 @@ DEFAULTS = {
     "link": "auto",  # auto | usb | wifi | ble
     "port": "",  # serial port override, e.g. COM5 or /dev/ttyUSB0
     "last_port": "",
+    "boards": {},  # the ones paired by USB: id -> {"host": WiFi address}
     "host": "",  # WiFi address override
-    "last_host": "",
+    "last_host": "",  # these two are from before there could be more than one board
     "device_id": "",
     "key": "",
     "clock24": False,
@@ -66,6 +67,8 @@ def load() -> dict:
         cfg.update({"setup": bool(saved.get("device_id")), **saved})  # already in use before there was a setup page
     except (OSError, ValueError, AttributeError):
         pass
+    if not cfg["boards"]:
+        cfg["boards"] = {cfg["device_id"]: {"host": cfg["last_host"]}} if cfg["device_id"] else {}
     if not cfg["key"]:
         cfg["key"] = secrets.token_hex(16)
         save(cfg)

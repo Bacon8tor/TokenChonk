@@ -196,12 +196,14 @@ def cmd_status(a):
     s = call("/status")
     if a.json:
         return print(json.dumps(s, indent=2))
-    b, st = s["board"], s["state"]
-    print(f"Link:    {s['link'] or 'not connected'} (mode: {s['mode']})")
+    st = s["state"]
+    print(f"Link:    {', '.join(b['link'] for b in s['boards']) or 'not connected'} (mode: {s['mode']})")
     if s["error"]:
         print(f"Problem: {s['error']}")
-    if b:
-        print(f"Board:   Clawd-{b.get('id')}, {b.get('board') or 'older firmware'}, firmware {b.get('fw')}, WiFi {b.get('wifi')}")
+    for one in s["boards"]:
+        b = one["board"]
+        print(f"Board:   Clawd-{b.get('id')}, {b.get('board') or 'older firmware'}, firmware {b.get('fw')}, WiFi {b.get('wifi')}"
+              + (f", shows {one['project'] or 'no session'}" if len(s["boards"]) > 1 else ""))
         if b.get("touch") == "none":
             print("Touch:   this screen has none, so permission prompts are answered on the PC")
         if b.get("ready") is False:
@@ -219,18 +221,18 @@ def cmd_status(a):
 def cmd_wifi(a):
     need_daemon()
     if a.off:
-        call("/board", {"t": "wifi", "ssid": "", "pass": ""})
+        call("/board", {"t": "wifi", "ssid": "", "pass": "", "id": a.on})
         return print("WiFi turned off on the board.")
     ssid = a.ssid or input("WiFi name (2.4 GHz): ").strip()
     if not ssid:
         raise SystemExit("clawd: no WiFi name given")
     password = getpass.getpass("WiFi password (blank if open): ")
-    call("/board", {"t": "wifi", "ssid": ssid, "pass": password})
+    ident = call("/board", {"t": "wifi", "ssid": ssid, "pass": password, "id": a.on})["id"]
     print("Sent over USB. Connecting", end="", flush=True)
     for _ in range(20):
         time.sleep(1)
         print(".", end="", flush=True)
-        st = call("/hello").get("wifi", "")
+        st = call("/hello", {"id": ident}).get("wifi", "")
         if st[:1].isdigit():
             return print(f"\nConnected at {st}. Unplug the cable, or run: clawd link wifi")
     raise SystemExit(f"\nclawd: still {st}. Check the name and password, and that the network is 2.4 GHz.")
@@ -242,8 +244,8 @@ def cmd_link(a):
     for _ in range(30):
         time.sleep(1)
         s = call("/status")
-        if s["link"] and a.kind in ("auto", s["link"]):
-            return print(f"Connected over {s['link']}.")
+        if s["boards"] and all(a.kind in ("auto", b["link"]) for b in s["boards"]):
+            return print(f"Connected over {', '.join(b['link'] for b in s['boards'])}.")
     raise SystemExit(f"clawd: not connected yet: {s['error']}")
 
 
@@ -343,23 +345,23 @@ def cmd_ha(a):
 def cmd_board(a):
     need_daemon()
     if not a.name:
-        b = call("/hello")
-        print(f"This is a {b.get('board', '?')}" + {True: ", found by itself", False: ", as you chose"}.get(b.get("auto"), ""))
+        b = call("/hello", {"id": a.on})
+        print(f"Clawd-{b.get('id')} is a {b.get('board', '?')}" + {True: ", found by itself", False: ", as you chose"}.get(b.get("auto"), ""))
         return print("\n".join(["Choose with: clawd board NAME", *(f"  {k:12} {v}" for k, v in {"auto": "find out by itself", **config.boards_for(b)}.items())]))
-    call("/board", {"t": "board", "v": "" if a.name == "auto" else a.name, "c": a.invert + 2 * a.swap_colors + 4 * a.mirror})
+    call("/board", {"t": "board", "v": "" if a.name == "auto" else a.name, "c": a.invert + 2 * a.swap_colors + 4 * a.mirror, "id": a.on})
     print("Saved. The board is restarting.")
 
 
 def cmd_calibrate(a):
     need_daemon()
-    call("/board", {"t": "cal"})
+    call("/board", {"t": "cal", "id": a.on})
     print("Tap the crosses on the screen, one after the other.")
 
 
 def cmd_simple(msg):
     def f(a):
         need_daemon()
-        call("/board", dict(msg, **({"v": a.value} if msg["t"] == "bright" else {})))
+        call("/board", dict(msg, id=a.on, **({"v": a.value} if msg["t"] == "bright" else {})))
     return f
 
 
@@ -507,6 +509,8 @@ def main(argv=None):
     add("daemon", cmd_daemon).add_argument("--foreground", action="store_true")
     add("session-start", cmd_session_start)
     add("statusline", cmd_statusline)
+    for name in ("wifi", "board", "calibrate", "flip", "poke", "bright"):
+        sub.choices[name].add_argument("--on", metavar="ID", default="", help="with several boards: which one, such as 64B2 (see clawd status)")
     a = p.parse_args(argv)
     try:
         a.fn(a)

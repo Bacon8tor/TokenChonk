@@ -100,6 +100,16 @@ Bluetooth connections must prove they know.
 It picks USB, then WiFi, then Bluetooth, whichever works. Force one with
 `clawd link usb|wifi|ble|auto`. The board takes one Bluetooth computer at a time.
 
+## More than one board
+
+Plug in a second board and it joins the first, each by its own USB, WiFi or Bluetooth connection. Every board follows its own
+Claude session: the ones that need you first, then the most recent. With only one session open they all show that one.
+
+- **Pick a session** by swiping on a board, or choose the board and then the session in the control panel. The other board keeps its own.
+- **Permission prompts** appear on the board that shows that session. If no board shows it, any of them can answer.
+- **Settings** such as sound, hat and weather are shared. Brightness, rotation, WiFi, board type and touch belong to each board: choose it in the
+  control panel, or add its name to the command, as in `clawd flip --on 64B2`. `clawd status` lists the names.
+
 ## What he does
 
 | Claude is | Clawd |

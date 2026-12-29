@@ -164,20 +164,16 @@ def usb_candidates(cfg) -> list[str]:
     return sorted(found, key=lambda d: d != cfg["last_port"])
 
 
-async def open_usb(cfg) -> Link:
-    err = LinkError("no USB serial device found")
-    for port in await asyncio.to_thread(usb_candidates, cfg):
-        link = None
-        try:
-            link = UsbLink(port)
-            await link.handshake(cfg["key"])
-            cfg["last_port"], cfg["device_id"] = port, link.hello.get("id", "")
-            return link
-        except LinkError as e:
-            err = LinkError(f"{port}: {e}")
-            if link:
-                await link.close()
-    raise err
+async def open_usb(port: str, key: str) -> Link:
+    link = None
+    try:
+        link = UsbLink(port)
+        await link.handshake(key)
+        return link
+    except LinkError as e:
+        if link:
+            await link.close()
+        raise LinkError(f"{port}: {e}") from None
 
 
 class WifiLink(Link):
@@ -186,6 +182,7 @@ class WifiLink(Link):
     @classmethod
     async def connect(cls, host: str, port: int = TCP_PORT):
         self = cls()
+        self.host = host
         try:
             self.reader, self.writer = await asyncio.wait_for(asyncio.open_connection(host, port), 4)
         except (OSError, asyncio.TimeoutError) as e:
@@ -215,8 +212,8 @@ class WifiLink(Link):
         self._task.cancel()
 
 
-def discover(device_id="", timeout=1.5, target="255.255.255.255", port=UDP_PORT) -> list[str]:
-    """Broadcast from every interface, since the default route may be a VPN."""
+def discover(timeout=1.5, target="255.255.255.255", port=UDP_PORT) -> dict[str, str]:
+    """The address and id of every board that answers. Broadcasts from every interface, since the default route may be a VPN."""
     try:
         addrs = {a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)}
     except OSError:
@@ -238,40 +235,31 @@ def discover(device_id="", timeout=1.5, target="255.255.255.255", port=UDP_PORT)
             except OSError:
                 pass
         for s in socks:
-            try:
-                data, (ip, _p) = s.recvfrom(256)
-                msg = json.loads(data)
-                if msg.get("t") == "clawd":
-                    found[ip] = msg.get("id", "")
-            except (OSError, ValueError, AttributeError):
-                pass
+            while True:  # until it times out: there may be several
+                try:
+                    data, (ip, _p) = s.recvfrom(256)
+                    msg = json.loads(data)
+                    if msg.get("t") == "clawd":
+                        found[ip] = str(msg.get("id", ""))
+                except OSError:
+                    break
+                except (ValueError, AttributeError):
+                    pass
         if found:
             break
     for s in socks:
         s.close()
-    return sorted(found, key=lambda ip: found[ip] != device_id)
+    return found
 
 
-async def open_wifi(cfg) -> Link:
-    hosts = [h for h in dict.fromkeys([cfg["host"], cfg["last_host"]]) if h]
-    err = LinkError("board not found on this network")
-    for source in ("known", "search"):
-        if source == "search":
-            if cfg["host"]:
-                break
-            hosts = [h for h in await asyncio.to_thread(discover, cfg["device_id"]) if h not in hosts]
-        for h in hosts:
-            link = None
-            try:
-                link = await WifiLink.connect(h)
-                await link.handshake(cfg["key"])
-                cfg["last_host"] = h
-                return link
-            except LinkError as e:
-                err = e
-                if link:
-                    await link.close()
-    raise err
+async def open_wifi(host: str, key: str) -> Link:
+    link = await WifiLink.connect(host)
+    try:
+        await link.handshake(key)
+    except BaseException:
+        await link.close()
+        raise
+    return link
 
 
 class BleLink(Link):
@@ -312,14 +300,14 @@ class BleLink(Link):
             log.debug("ble close: %s", e)
 
 
-async def open_ble(cfg) -> Link:
-    link = await BleLink.connect(cfg["device_id"])
+async def open_ble(device_id: str, key: str) -> Link:
+    link = await BleLink.connect(device_id)
     try:
-        await link.handshake(cfg["key"])
+        await link.handshake(key)
     except BaseException:
         await link.close()
         raise
     return link
 
 
-OPENERS = {"usb": open_usb, "wifi": open_wifi, "ble": open_ble}
+KINDS = ("usb", "wifi", "ble")

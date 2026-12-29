@@ -64,13 +64,13 @@ label.f{display:block;margin-top:10px}label.f span{display:block;font-size:13px;
 
 <section class="card step" id="s1"><span class="n" aria-hidden="true">1</span><h2>Plug in the board</h2>
   <p id="t1" role="status">Looking for it...</p>
+  <label class="f" id="portbox" hidden><span>Which one do you want to set up?</span><select id="port"></select></label>
   <div id="help1" hidden><p class="soft small">Connect it to this computer with a USB cable. If nothing happens, try another cable: many only charge. Then try another USB port.</p>
   <p id="driver" class="poor" hidden>Windows sees the board but has no driver for it. <a id="driverurl" target="_blank" rel="noreferrer" style="color:inherit">Get the driver</a> from its maker, install it, then plug the board in again.</p></div></section>
 
 <section class="card step" id="s2"><span class="n" aria-hidden="true">2</span><h2>Put Clawd on it</h2>
   <p id="t2" role="status"></p>
   <div id="flashbox" hidden>
-    <label class="f" id="portbox"><span>Which one is the board?</span><select id="port"></select></label>
     <label class="check"><input type="checkbox" id="mine"><span>This is a "Cheap Yellow Display" with a plain ESP32 (2.4" to 3.5", see the list in the README), and everything on it can be replaced.</span></label>
     <div class="btns"><button class="main" id="flash" disabled>Put Clawd on the board</button></div></div>
   <div id="flashing" hidden><div class="bar" role="progressbar" aria-label="Writing to the board" aria-valuemin="0" aria-valuemax="100" id="flashpb"><i id="flashbar" style="background:var(--clay);transition:width .3s"></i></div></div>
@@ -111,7 +111,10 @@ label.f{display:block;margin-top:10px}label.f span{display:block;font-size:13px;
   </div>
 </section>
 
-<section class="card"><h2>Claude sessions</h2><p id="nosess" class="soft">None open. Start Claude Code and it shows up here.</p>
+<section class="card wide" id="many" hidden><h2>Boards</h2>
+  <p class="soft" style="margin:0">Each board follows its own Claude session. Choose one to pick its session and change its own settings.</p><div id="boards"></div></section>
+
+<section class="card"><h2>Claude sessions<span id="forboard"></span></h2><p id="nosess" class="soft">None open. Start Claude Code and it shows up here.</p>
   <div id="sessions"></div><div class="btns"><button id="auto" hidden>Pick for me</button></div></section>
 
 <section class="card"><h2>Level and limits</h2>
@@ -174,7 +177,7 @@ label.f{display:block;margin-top:10px}label.f span{display:block;font-size:13px;
 <script nonce="%NONCE%">
 "use strict";
 const $ = id => document.getElementById(id), TOKEN = "%TOKEN%";
-let S = null, P = null, redo = false, lost = 0, busyUntil = {};
+let S = null, P = null, chosen = "", redo = false, lost = 0, busyUntil = {};
 
 async function api(path, body) {
   const r = await fetch("/ui" + path, {method: body ? "POST" : "GET", headers: {"X-Clawd": TOKEN}, body: body && JSON.stringify(body)});
@@ -204,10 +207,48 @@ function took(st) {
   return now - st.z < 60 ? "took " + clock(st.z - st.b) : "finished " + span(Math.floor((now - st.z) / 60)) + " ago";
 }
 
+// The board the page is about: the one chosen in the list, or on the setup page the one on the chosen port.
+function choose(setup) {
+  let b = S.boards.find(b => b.id === chosen) || S.boards[0];
+  if (setup) {
+    // Boards that answer come first, so another USB device (a 3D printer, say) is never the one offered by itself.
+    const at = [...S.boards.filter(b => !b.port).map(b => ["@" + b.id, "Clawd-" + b.id + " on " + LINKS[b.link], b.id]),
+      ...P.ports.map(p => [p.port, (p.name.includes(p.port) ? p.name : p.name + " (" + p.port + ")") + (p.id ? ": Clawd-" + p.id : ""), p.id])];
+    const key = JSON.stringify(at), e = $("port");
+    if (e.dataset.key !== key) {
+      const had = e.dataset.key ? JSON.parse(e.dataset.key).map(o => o[0]) : null, was = e.value;
+      e.dataset.key = key;
+      e.replaceChildren(...at.map(([v, t]) => { const o = el("option", t); o.value = v; return o; }));
+      const go = had && at.find(o => o[0][0] !== "@" && !had.includes(o[0]))  // just plugged in
+        || at.find(o => o[0] === was) || at.find(o => o[2] && o[2] === chosen) || at.find(o => o[2]) || at[0];
+      if (go) e.value = go[0];
+      if (e.value !== was) $("mine").checked = false;  // a different board needs a new yes
+    }
+    $("portbox").hidden = at.length < 2;
+    b = S.boards.find(b => (b.port || "@" + b.id) === e.value);
+  }
+  S.link = b ? b.link : null; S.board = b ? b.board : {}; S.kinds = b ? b.kinds : {}; S.id = b ? b.id : ""; S.shows = b ? b.shows : "";
+  if ("bright" in S.board) S.set.bright = S.board.bright;
+}
+const board = (msg, ok) => run("/board", {...msg, id: S.id}, ok), hello = id => api("/hello", {id}).catch(() => ({}));
+
 function show() {
   showPet();
+  const many = S.boards.length > 1;
+  $("many").hidden = !many; $("forboard").textContent = many ? " on Clawd-" + S.id : "";
+  const bkey = JSON.stringify([S.id, S.boards.map(b => [b.id, b.link, b.project, b.board.board])]);
+  if ($("boards").dataset.key !== bkey) {
+    const focus = document.activeElement?.dataset?.bid;
+    $("boards").dataset.key = bkey;
+    $("boards").replaceChildren(...S.boards.map(b => {
+      const e = el("button", null, "sess"); e.dataset.bid = b.id; e.setAttribute("aria-pressed", b.id === S.id);
+      e.append(el("b", "Clawd-" + b.id + (b.board.board ? ", " + b.board.board : ""), "cut"), el("span", b.project ? "shows " + b.project : "napping", "soft cut"), el("span", LINKS[b.link]));
+      e.onclick = () => { chosen = b.id; busyUntil = {}; choose(false); show(); }; return e;
+    }));
+    if (focus) $("boards").querySelector(`[data-bid="${CSS.escape(focus)}"]`)?.focus();
+  }
   const st = S.state, x = S.extras, fat = Math.min(100, Math.round(100 * st.c / Math.max(1, st.m)));
-  $("link").textContent = S.link ? "Connected by " + LINKS[S.link] : "Board not connected";
+  $("link").textContent = many ? S.boards.length + " boards connected" : S.link ? "Connected by " + LINKS[S.link] : "Board not connected";
   $("link").className = "pill " + (S.link ? "good" : "poor");
   $("project").textContent = st.p; $("label").textContent = st.l; $("detail").textContent = [st.d, took(st)].filter(Boolean).join(", ") || "\u00a0";
   $("pet").setAttribute("aria-label", "Clawd: " + st.l + ", " + fat + "% fat");
@@ -217,14 +258,14 @@ function show() {
   for (const b of ["poke", "flip", "demo", "bright"]) $(b).disabled = !S.link;
 
   const names = {idle: "your turn", sleep: "asleep", wait: "needs you", think: "thinking", type: "editing", bash: "running", read: "reading", web: "browsing", agent: "agents", done: "done", error: "error", compact: "compacting"};
-  const key = JSON.stringify([S.sessions, st.i]);
+  const at = many ? S.shows : st.i, key = JSON.stringify([S.sessions, at, S.id]);
   if ($("sessions").dataset.key !== key) {
     const focus = document.activeElement?.dataset?.sid;
     $("sessions").dataset.key = key;
     $("sessions").replaceChildren(...S.sessions.map(([id, name, mood, f]) => {
-      const b = el("button", null, "sess"); b.dataset.sid = id; b.setAttribute("aria-pressed", id === st.i);
+      const b = el("button", null, "sess"); b.dataset.sid = id; b.setAttribute("aria-pressed", id === at);
       b.append(el("b", name, "cut"), el("span", names[mood] || mood, mood === "wait" ? "poor" : "soft"), el("span", f + "%"));
-      b.onclick = () => run("/view", {id}); return b;
+      b.onclick = () => run("/view", {id, board: S.id}); return b;
     }));
     if (focus) $("sessions").querySelector(`[data-sid="${CSS.escape(focus)}"]`)?.focus();
   }
@@ -268,10 +309,10 @@ function show() {
   for (const n of ["", "2"]) {
     const usb = S.link === "usb";
     $("model" + n).hidden = !b.board; if (!b.board) continue;
-    const kinds = Object.keys(P.boards).join();
+    const kinds = Object.keys(S.kinds).join();
     if ($("kind" + n).dataset.kinds !== kinds) {
       $("kind" + n).dataset.kinds = kinds;
-      $("kind" + n).replaceChildren(...[["", "Found by itself"], ...Object.entries(P.boards)].map(([v, t]) => { const o = el("option", t); o.value = v; return o; }));
+      $("kind" + n).replaceChildren(...[["", "Found by itself"], ...Object.entries(S.kinds)].map(([v, t]) => { const o = el("option", t); o.value = v; return o; }));
       $("fix" + n).replaceChildren(...[...Array(8).keys()].map(i => { const o = el("option", ["Inverted", "Red and blue swapped", "Mirrored"].filter((_, k) => i >> k & 1).join(", ") || "Normal"); o.value = i; return o; }));
     }
     $("kind" + n).disabled = $("fix" + n).disabled = !usb;
@@ -297,40 +338,33 @@ async function poll() {
     const setup = redo || !S.setup;
     if (setup || !P) P = await api("/setup");
     $("setup").hidden = !setup; $("panel").hidden = setup;
-    show(); if (setup) showSetup();
+    choose(setup); show(); if (setup) showSetup();
   }
   catch (e) { if (++lost > 1) { const up = S?.update.on; $("link").textContent = up ? "Updating" : "Background program not running"; $("link").className = up ? "pill poor" : "pill err"; } }
 }
 const older = (a, b) => { const [x, y] = [a, b].map(v => v.split(".").map(Number)); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false; };
 
 function showSetup() {
-  const f = P.flash, fw = S.link ? S.board.fw || "" : "", old = fw && P.fw && older(fw, P.fw), busy = /denied|PermissionError/i.test(P.usb_error);
+  const at = P.ports.find(p => p.port === $("port").value), f = P.flash.on || !at || at.port === P.flash_port ? P.flash : {on: false, pct: 0, error: ""};
+  const fw = S.link ? S.board.fw || "" : "", old = fw && P.fw && older(fw, P.fw), busy = /denied|PermissionError/i.test(at?.error);
   const found = !!S.link || P.ports.length > 0 || f.on, ready = !!fw && !old && !f.on;
   let two = "", ask = false, bad = false;
   if (f.on) two = f.pct ? "Writing, " + f.pct + "%. Keep the cable plugged in." : "Getting ready. Keep the cable plugged in.";
   else if (ready) two = "Clawd " + fw + " is on it.";
   else if (!found) two = "Waiting for the board.";
   else if (f.error) { two = f.error[0].toUpperCase() + f.error.slice(1) + "."; ask = bad = true; }
-  else if (old) { two = "It has version " + fw + ". Version " + P.fw + " is ready" + (P.port ? "." : ": plug it in by USB to update."); ask = !!P.port; }
+  else if (old) { two = "It has version " + fw + ". Version " + P.fw + " is ready" + (S.link === "usb" ? "." : ": plug it in by USB to update."); ask = S.link === "usb"; }
   else if (busy) { two = "Another program is using the board. Close it (Arduino, a serial monitor) and wait a moment."; bad = true; }
-  else if (!P.usb_error) two = "Checking what is on the board...";
+  else if (!at?.error) two = "Checking what is on the board...";
   else if (!P.fw) { two = "Clawd is not on this board, and this copy of the program has none to put there. See the README."; bad = true; }
   else if (f.pct === 100) { two = "Clawd was written, but the board does not answer. Unplug it and plug it back in, or write it again."; ask = bad = true; }
   else { two = "Clawd is not on this board yet. It takes about a minute."; ask = true; }
   if (ask && !P.fw) ask = false;
-  $("t1").textContent = found ? (S.link ? "Found Clawd-" + S.board.id + "." : "Found a board" + (P.ports[0] ? " on " + P.ports.map(p => p.port).join(", ") : "") + ".") : "No board found yet.";
+  $("t1").textContent = found ? (S.link ? "Found Clawd-" + S.board.id + "." : "Found something on " + (at ? at.port : "USB") + ".") : "No board found yet.";
   $("help1").hidden = found; $("driver").hidden = !P.driver; if (P.driver) $("driverurl").href = P.driver;
   $("t2").textContent = two; $("t2").className = bad ? "err" : "";
   $("flashbox").hidden = !ask; $("flashing").hidden = !f.on;
   $("flashbar").style.width = f.pct + "%"; $("flashpb").setAttribute("aria-valuenow", f.pct);
-  const key = JSON.stringify([P.ports, P.port]);
-  if ($("port").dataset.key !== key) {
-    $("port").dataset.key = key;
-    $("port").replaceChildren(...P.ports.map(p => { const o = el("option", p.name.includes(p.port) ? p.name : p.name + " (" + p.port + ")"); o.value = p.port; return o; }));
-    if (P.port) $("port").value = P.port;
-    $("mine").checked = false;  // a different board needs a new yes
-  }
-  $("portbox").hidden = P.ports.length < 2;
   $("flash").disabled = !$("mine").checked;
   $("flash").textContent = f.error || f.pct === 100 ? "Try again" : old ? "Update the board" : "Put Clawd on the board";
   $("t3").textContent = S.hooked ? "Connected. Claude sessions you start from now on show up on the screen." : "This lets Clawd see what Claude is doing. It adds a few lines to Claude's settings and keeps a copy of the original.";
@@ -342,11 +376,12 @@ function showSetup() {
   $("finish").textContent = now < 0 ? "Finish" : "Skip for now"; $("finish").className = now < 0 ? "main" : "";
   $("finish").disabled = f.on;
 }
+$("port").onchange = () => { $("mine").checked = false; poll(); };
 $("mine").onchange = () => { $("flash").disabled = !$("mine").checked; };
 $("flash").onclick = () => { $("flash").disabled = true; run("/flash", {port: $("port").value}); };
 $("hookgo").onclick = () => run("/hooks", {on: true});
 $("finish").onclick = async () => { redo = false; await run("/setup", {done: true}); scrollTo(0, 0); };
-$("again").onclick = async () => { redo = true; await poll(); scrollTo(0, 0); };
+$("again").onclick = async () => { redo = true; chosen = S.id; delete $("port").dataset.key; await poll(); scrollTo(0, 0); };
 $("demo2").onclick = () => run("/demo", {go: 1});
 
 setInterval(() => { if (!document.hidden) poll(); }, 1500);
@@ -362,7 +397,7 @@ $("later").onclick = () => run("/update", {do: "later"});
 $("check").onclick = async () => { $("check").disabled = true; const r = await run("/update", {do: "check"}); $("check").disabled = false;
   if (r) toast(r.new ? "Version " + r.new + " is ready" : "You have the newest version"); if (r?.new) scrollTo(0, 0); };
 setting("outfit", value); setting("volume", e => +e.value);
-setting("bright", e => +e.value, "/board", v => ({t: "bright", v}));
+setting("bright", e => +e.value, "/board", v => ({t: "bright", v, id: S.id}));
 setting("mode", value, "/link", link => ({link}));
 setting("hooked", checked, "/hooks", on => ({on}));
 for (const [id, h] of [["qa", 22], ["qb", 8]]) {
@@ -371,35 +406,37 @@ for (const [id, h] of [["qa", 22], ["qb", 8]]) {
   $(id).onchange = () => { busyUntil.qa = busyUntil.qb = Date.now() + 1200; run("/config", {quiet: $("qa").value + "-" + $("qb").value}); };
 }
 $("quiet").onchange = () => { busyUntil.quiet = Date.now() + 1200; run("/config", {quiet: $("quiet").checked ? $("qa").value + "-" + $("qb").value : ""}); };
-$("poke").onclick = () => { pet?.send({t: "poke"}); run("/board", {t: "poke"}); };
-$("flip").onclick = () => run("/board", {t: "flip"});
+$("poke").onclick = () => { pet?.send({t: "poke"}); board({t: "poke"}); };
+$("flip").onclick = () => board({t: "flip"});
 $("demo").onclick = () => run("/demo", {go: 1});
-$("auto").onclick = () => run("/view", {id: ""});
+$("auto").onclick = () => run("/view", {id: "", board: S.id});
 
 for (const n of ["", "2"]) $("wifiform" + n).onsubmit = async e => {
   e.preventDefault();
   const ssid = $("ssid" + n).value.trim(), note = $("wifinote" + n);
   if (!ssid) return toast("Give the WiFi name");
-  if (!await run("/board", {t: "wifi", ssid, pass: $("pass" + n).value})) return;
+  const id = S.id;
+  if (!await board({t: "wifi", ssid, pass: $("pass" + n).value})) return;
   $("pass" + n).value = "";
   for (let i = 0; i < 20; i++) {
     note.textContent = "Connecting...";
     await new Promise(r => setTimeout(r, 1000));
-    const h = await api("/hello", {go: 1}).catch(() => ({}));
+    const h = await hello(id);
     if (/^\d/.test(h.wifi || "")) { note.textContent = "On WiFi at " + h.wifi + ". You can unplug the cable."; return poll(); }
   }
   note.textContent = "Could not connect. Check the name and password, and that the network is 2.4 GHz.";
 };
 for (const n of ["", "2"]) {
   $("kind" + n).onchange = $("fix" + n).onchange = e => { busyUntil["kind" + n] = busyUntil["fix" + n] = Date.now() + 8000; e.target.blur();
-    run("/board", {t: "board", v: $("kind" + n).value, c: +$("fix" + n).value}, "Saved. The board is restarting"); };
+    board({t: "board", v: $("kind" + n).value, c: +$("fix" + n).value}, "Saved. The board is restarting"); };
   $("cal" + n).onclick = async () => {
-    if (!await run("/board", {t: "cal"}, "Tap the crosses on the screen")) return;
-    for (let i = 0; i < 30; i++) { await new Promise(r => setTimeout(r, 2000)); if (!(await api("/hello", {go: 1}).catch(() => ({}))).cal) break; }
+    const id = S.id;
+    if (!await board({t: "cal"}, "Tap the crosses on the screen")) return;
+    for (let i = 0; i < 30; i++) { await new Promise(r => setTimeout(r, 2000)); if (!(await hello(id)).cal) break; }
     poll();
   };
 }
-$("wifioff").onclick = () => run("/board", {t: "wifi", ssid: "", pass: ""}, "WiFi is off on the board");
+$("wifioff").onclick = () => board({t: "wifi", ssid: "", pass: ""}, "WiFi is off on the board");
 $("wxform").onsubmit = async e => { e.preventDefault(); if (!$("town").value.trim()) return toast("Give a town");
   const r = await run("/weather", {place: $("town").value, unit: $("unit").value}); if (r) { toast("Showing " + r.name); $("town").value = ""; } };
 $("wxoff").onclick = () => run("/weather", {place: ""}, "Weather is off");

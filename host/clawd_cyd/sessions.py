@@ -114,7 +114,7 @@ class Session:
 class Tracker:
     def __init__(self, clock=time.time, settings=lambda: {}, full_override=0, stats=None):
         self.clock, self.settings, self.full_override, self.stats = clock, settings, full_override, stats
-        self.pin, self.pin_at = "", 0.0
+        self.pin, self.pin_at, self.session = "", 0.0, ""  # Clawd in the browser
         self.back_until = 0.0
         self.sessions: dict[str, Session] = {}
 
@@ -291,22 +291,48 @@ class Tracker:
             return "sleep", "Napping", ""
         return s.mood, s.label, s.detail
 
-    def snapshot(self) -> dict:
+    def share(self, seats: list) -> list:
+        """A session for each seat, so that every board follows its own. A seat has pin and pin_at (what was picked on it)
+        and session (the one it has now, which it keeps while that is still among the most urgent).
+        With more boards than sessions the rest show the most urgent one too."""
         now = self.clock()
         for k in [k for k, s in self.sessions.items() if now - s.seen > FORGET_SECS]:
             del self.sessions[k]
         if not self.sessions:
+            for b in seats:
+                b.session = ""
+            return [None] * len(seats)
+        need = {i: {"wait": 3, "sleep": 0, "idle": 1}.get(self._view(s, now)[0], 2) for i, s in self.sessions.items()}
+        order = sorted(self.sessions, key=lambda i: (need[i], self.sessions[i].changed), reverse=True)
+        got = {n: b.pin for n, b in enumerate(seats) if b.pin in self.sessions and now - b.pin_at < PIN_SECS}
+        free = [n for n in range(len(seats)) if n not in got]
+        top = [i for i in order if i not in got.values()][:len(free)]
+        for n in free:
+            if seats[n].session in top:
+                got[n] = seats[n].session
+                top.remove(got[n])
+        for n in free:
+            if n not in got:
+                got[n] = top.pop(0) if top else order[0]
+        for i in order:  # one that needs you still wins from a pick
+            if need[i] == 3 and i not in got.values():
+                n = next((n for n in reversed(range(len(seats))) if need[got[n]] < 3), None)
+                if n is None:
+                    break
+                got[n] = i
+        for n, b in enumerate(seats):
+            b.session = got[n]
+        return [self.sessions[got[n]] for n in range(len(seats))]
+
+    def snapshot(self) -> dict:
+        return self.state(self.share([self])[0])
+
+    def state(self, s: Session | None) -> dict:
+        now = self.clock()
+        if not s:
             return {"t": "state", "s": "sleep", "l": "Napping", "d": "no Claude sessions", "p": "Clawd",
                     "c": 0, "m": 200_000, "n": 0, "a": 0, "i": "", "f": 0, "x": 0, "v": 0, "b": 0, "z": 0}
 
-        def rank(s):
-            mood = self._view(s, now)[0]
-            return ({"wait": 3, "sleep": 0, "idle": 1}.get(mood, 2), s.changed)
-
-        s = max(self.sessions.values(), key=rank)
-        pinned = self.sessions.get(self.pin)
-        if pinned and now - self.pin_at < PIN_SECS and rank(s)[0] < 3:  # one that needs you still wins
-            s = pinned
         mood, label, detail = self._view(s, now)
         full = self._full(s)
         return {"t": "state", "s": mood, "l": ascii_text(label, 27), "d": ascii_text(detail, 43),
@@ -331,9 +357,11 @@ class Tracker:
         return [[s.id[:8], ascii_text(s.project, 14), self._view(s, now)[0], self.fatness(s)]
                 for s in self.sessions.values() if s in recent]
 
-    def select(self, short: str) -> None:
-        self.pin = next((i for i in self.sessions if short and i[:8] == short), "")
-        self.pin_at = self.clock()
+    def select(self, short: str, *seats) -> None:
+        """Pick one on some boards, or in the browser if none are given. Empty: back to automatic."""
+        for b in seats or (self,):
+            b.pin = next((i for i in self.sessions if short and i[:8] == short), "")
+            b.pin_at = self.clock()
 
     def moods(self) -> dict[str, str]:
         now = self.clock()

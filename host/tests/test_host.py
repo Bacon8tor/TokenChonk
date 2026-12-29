@@ -5,11 +5,12 @@ import base64
 import json
 import socket
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
-from clawd_cyd import badges, cli, config, context, daemon, flash, floating, links, outside, prompts, secure, sessions, stats, tray, updates
+from clawd_cyd import boards, badges, cli, config, context, daemon, flash, floating, links, outside, prompts, secure, sessions, stats, tray, updates
 from clawd_cyd.sessions import Tracker
 
 
@@ -167,7 +168,8 @@ def test_install_keeps_other_hooks(tmp_path, monkeypatch):
 
 # ---- WiFi link and daemon against a fake board ----------------------------
 class Board:
-    def __init__(self, key):
+    def __init__(self, key, ident="TEST"):
+        self.ident = ident
         self.key, self.states, self.asks, self.got, self.w, self.nonce, self.seq = key, [], {}, {}, None, "", 0
 
     def tap(self, body, seq=None, key=None):
@@ -186,7 +188,7 @@ class Board:
             m = json.loads(line)
             out = None
             if m["t"] == "hi":
-                out = {"t": "hello", "id": "TEST", "n": "nonce", "v": 2}
+                out = {"t": "hello", "id": self.ident, "n": "nonce", "v": 2}
             elif m["t"] == "auth":
                 authed = m["h"] == hmac.new(self.key.encode(), b"nonce", hashlib.sha256).hexdigest()
                 out = {"t": "ok" if authed else "denied"}
@@ -232,10 +234,10 @@ def test_discovery():
                 if data == b"clawd?":
                     self.t.sendto(b'{"t":"clawd","id":"TEST","port":1}', addr)
         t, _ = await asyncio.get_running_loop().create_datagram_endpoint(P, ("127.0.0.1", 0))
-        got = await asyncio.to_thread(links.discover, "TEST", 1.5, "127.0.0.1", t.get_extra_info("sockname")[1])
+        got = await asyncio.to_thread(links.discover, 1.5, "127.0.0.1", t.get_extra_info("sockname")[1])
         t.close()
         return got
-    assert asyncio.run(go()) == ["127.0.0.1"]
+    assert asyncio.run(go()) == {"127.0.0.1": "TEST"}
 
 
 async def http(port, method, path, body=None, extra=""):
@@ -289,12 +291,15 @@ def test_daemon_end_to_end(tmp_path, monkeypatch):
                 assert s.time() < end, "timed out"
                 await asyncio.sleep(0.03)
 
+        def shown():
+            return d.boards.on[0].shown
+
         async def ask(command, sid="a"):
             n = len(board.asks)
             job = asyncio.create_task(http(port, "POST", "/hook", ev("PermissionRequest", sid=sid, tool_name="Bash",
                                                                      tool_input={"command": command})))
-            await until(lambda: len(board.asks) > n and d.shown == list(board.asks)[-1])
-            return job, d.shown
+            await until(lambda: len(board.asks) > n and shown() == list(board.asks)[-1])
+            return job, shown()
 
         job, i = await ask("rm -rf caf\u00e9")
         assert board.asks[i] == "Bash\nmy-app\n0\nrm -rf caf\\xe9"
@@ -302,20 +307,20 @@ def test_daemon_end_to_end(tmp_path, monkeypatch):
         board.tap("answer 0000 allow")  # some other prompt
         await asyncio.sleep(0.2)
         assert not job.done()
-        await until(lambda: d.shown == i)
+        await until(lambda: shown() == i)
         board.tap(f"answer {i} allow")
         assert json.loads((await job)[1])["hookSpecificOutput"]["decision"] == {"behavior": "allow"}
         job, i = await ask("x" * 5000)  # cut short: may be denied but never allowed
         board.tap(f"answer {i} allow")
         await asyncio.sleep(0.2)
         assert not job.done()
-        await until(lambda: d.shown == i)
+        await until(lambda: shown() == i)
         board.tap(f"answer {i} deny")
         assert b'"deny"' in (await job)[1]
         job, i = await ask("ls")  # answered on the computer
         await http(port, "POST", "/hook", ev("PostToolUse", tool_name="Bash", tool_input={"command": "ls"}))
         assert (await job) == (200, b"")
-        await until(lambda: "unask" in board.got and d.shown == "")
+        await until(lambda: "unask" in board.got and shown() == "")
         assert (await http(port, "POST", "/hook", ev("PermissionRequest", tool_name="AskUserQuestion")))[1] == b""
         r, w = await asyncio.open_connection("127.0.0.1", port)  # Claude Code gives up
         raw = json.dumps(ev("PermissionRequest", tool_name="Bash", tool_input={"command": "ls"})).encode()
@@ -693,21 +698,194 @@ def test_choosing_the_board():
 
     async def go():
         d = daemon.Daemon(dict(config.DEFAULTS), 0)
-        d.link = Usb()
-        assert await d.route("POST", "/board", {"t": "board", "v": "2432S032", "c": 3}) == (200, {"ok": True})
-        assert d.link.said == {"t": "board", "v": "2432S032", "c": 3} and d.relink
+        b = d.boards.all["64B2"] = boards.Board("64B2")
+        b.link = Usb()
+        assert await d.route("POST", "/board", {"t": "board", "v": "2432S032", "c": 3}) == (200, {"ok": True, "id": "64B2"})
+        assert b.link.said == {"t": "board", "v": "2432S032", "c": 3} and b.relink
         assert (await d.route("POST", "/board", {"t": "board", "v": "", "c": 8}))[0] == 400
-        d.link.reply = "denied"
+        b.link.reply = "denied"
         with pytest.raises(links.LinkError):
             await d.route("POST", "/board", {"t": "board", "v": "2432S024"})
     asyncio.run(go())
 
 
+# ---- several boards ------------------------------------------------------
+def test_sessions_are_shared_out(clock):
+    t = Tracker(clock)
+    one, two = boards.Board("1"), boards.Board("2")
+
+    def show(*seats):
+        clock.t += 1
+        return [s and s.id[0] for s in t.share(list(seats))]
+    assert show(one, two) == [None, None]
+    t.handle(ev("UserPromptSubmit", sid="aaaaaaaa1"))
+    assert show(one, two) == ["a", "a"]  # nothing else to show
+    t.handle(ev("UserPromptSubmit", sid="bbbbbbbb1"))
+    assert show(one, two) == ["a", "b"]
+    clock.t += 1
+    t.handle(ev("PreToolUse", sid="aaaaaaaa1", tool_name="Read"))
+    t.handle(ev("PreToolUse", sid="bbbbbbbb1", tool_name="Read"))
+    assert show(one, two) == ["a", "b"]  # they do not trade places
+    t.handle(ev("PermissionRequest", sid="cccccccc1", tool_name="Bash"))
+    got = show(one, two)
+    assert "c" in got and len(set(got)) == 2
+    t.handle(ev("Stop", sid="cccccccc1"))
+    t.select("cccccccc", one)
+    assert show(one, two)[0] == "c" and t.pin == ""
+    t.select("bbbbbbbb", two)
+    assert show(one, two) == ["c", "b"]
+    t.handle(ev("PermissionRequest", sid="aaaaaaaa1", tool_name="Bash"))
+    assert "a" in show(one, two)  # needs you, so it wins from a pick
+    assert show(one) in (["a"], ["c"])
+
+
+def test_one_board_config_is_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "HOME", tmp_path)
+    monkeypatch.setattr(config, "CONFIG", tmp_path / "config.json")
+    (tmp_path / "config.json").write_text(json.dumps({"key": "k", "device_id": "64B2", "last_host": "10.0.0.9"}))
+    assert config.load()["boards"] == {"64B2": {"host": "10.0.0.9"}}
+    assert config.DEFAULTS["boards"] == {}
+
+
+def test_two_boards(tmp_path, monkeypatch):
+    """Two on WiFi, one of which is then plugged in, next to a stranger's board and a printer."""
+    monkeypatch.setattr(config, "HOME", tmp_path)
+    monkeypatch.setattr(config, "CONFIG", tmp_path / "config.json")
+    connect, opened, ports = links.WifiLink.connect, [], []
+    monkeypatch.setattr(daemon, "HEARTBEAT", 0.5)
+
+    async def go():
+        fakes = {"10.0.0.1": Board("k", "AAAA"), "10.0.0.2": Board("k", "BBBB"), "10.0.0.3": Board("other", "CCCC")}
+        srv = {h: await asyncio.start_server(b, "127.0.0.1", 0) for h, b in fakes.items()}
+
+        async def reach(host):
+            opened.append(host)
+            link = await connect("127.0.0.1", srv[host].sockets[0].getsockname()[1])
+            link.host = host
+            return link
+        monkeypatch.setattr(links.WifiLink, "connect", staticmethod(reach))
+        monkeypatch.setattr(links, "discover", lambda: {h: b.ident for h, b in fakes.items()})
+        monkeypatch.setattr(links, "usb_candidates", lambda cfg: list(ports))
+
+        async def cable(port, key):
+            opened.append(port)
+            if port == "PRINTER":
+                raise links.LinkError("PRINTER: no reply (hello)")
+            link = await connect("127.0.0.1", srv["10.0.0.2"].sockets[0].getsockname()[1])
+            await link.handshake(key)
+            link.name, link.port = "usb", port
+            return link
+        monkeypatch.setattr(links, "open_usb", cable)
+        monkeypatch.setattr(links, "open_ble", None)  # nothing is missing, so it is not used
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        d = daemon.Daemon({**config.DEFAULTS, "key": "k"}, port)
+        run, (a, b, _) = asyncio.create_task(d.run()), fakes.values()
+
+        async def until(ok):
+            end = time.monotonic() + 6
+            while not ok():
+                assert time.monotonic() < end and not run.done(), "timed out"
+                await asyncio.sleep(0.03)
+
+        async def hook(name, sid, **kw):
+            return await http(port, "POST", "/hook", ev(name, sid=sid, **kw))
+
+        def prompt(sid, command):
+            return asyncio.create_task(hook("PermissionRequest", sid, tool_name="Bash", tool_input={"command": command}))
+        await until(lambda: len(d.boards.on) == 2 and a.states and b.states)
+        assert set(d.cfg["boards"]) == {"AAAA", "BBBB"} and d.boards.refused == {"CCCC"}
+        await hook("UserPromptSubmit", "aaaaaaaa1")
+        await until(lambda: a.states[-1]["i"] == b.states[-1]["i"] == "aaaaaaaa")
+        await hook("UserPromptSubmit", "bbbbbbbb1")
+        await until(lambda: {a.states[-1]["i"], b.states[-1]["i"]} == {"aaaaaaaa", "bbbbbbbb"})
+        # a pick on one board leaves the other alone
+        first, second = (a, b) if a.states[-1]["i"] == "aaaaaaaa" else (b, a)
+        assert first is a
+
+        # each prompt is only on the board of its session, and only that board can answer it
+        ja, jb = prompt("aaaaaaaa1", "ls a"), prompt("bbbbbbbb1", "ls b")
+        await until(lambda: a.asks and b.asks and all(x.shown not in ("", "?") for x in d.boards.on))
+        (ia, ta), (ib, tb) = *a.asks.items(), *b.asks.items()
+        assert ta.endswith("ls a") and tb.endswith("ls b")
+        b.tap(f"answer {ia} allow")
+        await asyncio.sleep(0.2)
+        assert not ja.done() and not jb.done()
+        await until(lambda: d.boards.all["BBBB"].shown == ib)
+        a.tap(f"answer {ia} allow")
+        assert b'"allow"' in (await ja)[1] and not jb.done()
+        b.tap(f"answer {ib} deny")
+        assert b'"deny"' in (await jb)[1]
+
+        # picking and commands go to one board
+        await hook("Stop", "aaaaaaaa1")
+        await hook("Stop", "bbbbbbbb1")
+        await hook("UserPromptSubmit", "cccccccc1")
+        a.tap("view aaaaaaaa")
+        b.tap("view cccccccc")
+        await until(lambda: (a.states[-1]["i"], b.states[-1]["i"]) == ("aaaaaaaa", "cccccccc"))
+        a.got.clear(), b.got.clear()
+        assert (await http(port, "POST", "/board", {"t": "flip", "id": "bbbb"}))[0] == 200
+        await until(lambda: "flip" in b.got)
+        assert "flip" not in a.got and "id" not in b.got["flip"]
+        assert (await http(port, "POST", "/board", {"t": "flip", "id": "DDDD"}))[0] == 503
+        st = json.loads((await http(port, "GET", "/status"))[1])
+        assert [(x["id"], x["link"], x["shows"]) for x in st["boards"]] == [("AAAA", "wifi", "aaaaaaaa"), ("BBBB", "wifi", "cccccccc")]
+
+        # plugging one in moves it to the cable; the printer is left alone after a few tries
+        ports[:] = ["COM7", "PRINTER"]
+        for _ in range(6):
+            d.seek.set()
+            await asyncio.sleep(0.1)
+        await until(lambda: d.boards.all["BBBB"].link and d.boards.all["BBBB"].link.name == "usb")
+        assert len(d.boards.on) == 2 and opened.count("PRINTER") == boards.TRIES and opened.count("COM7") == 1
+        assert opened.count("10.0.0.3") == 1  # nor is the stranger's
+        n = len(b.states)
+        await until(lambda: len(b.states) > n and b.states[-1]["i"] == "cccccccc")  # still its own session
+
+        # one goes away: the other goes on, and it comes back over WiFi
+        ports.clear()
+        was = len(a.states)
+        d.boards.all["BBBB"].link._lost()
+        await hook("PreToolUse", "cccccccc1", tool_name="Read")
+        await until(lambda: d.boards.all["BBBB"].link and d.boards.all["BBBB"].link.name == "wifi" and b.states[-1]["s"] == "read")
+        await until(lambda: len(a.states) > was)
+
+        # writing to one board frees its port and leaves the other running
+        ports[:] = ["COM7"]
+        d.seek.set()
+        await until(lambda: d.boards.on_port("COM7"))
+        writing, done = asyncio.Event(), asyncio.Event()
+
+        async def write_it(where, progress):
+            assert where == "COM7" and not d.boards.on_port("COM7")
+            writing.set()
+            await done.wait()
+        monkeypatch.setattr(flash, "write", write_it)
+        monkeypatch.setattr(flash, "version", lambda: "9.9.9")
+        monkeypatch.setattr(flash, "ports", lambda: [{"port": "COM7", "name": "USB"}])
+        assert d.start_flash({"port": "COM7"})[0] == 200
+        await until(writing.is_set)
+        was = len(a.states)
+        await until(lambda: len(a.states) > was + 1)
+        assert [x.id for x in d.boards.on] == ["AAAA"]
+        done.set()
+        await until(lambda: d.boards.on_port("COM7") and not d.flash["error"])
+
+        await http(port, "POST", "/stop", {})
+        await asyncio.wait_for(run, 10)
+        for s in srv.values():
+            s.close()
+    asyncio.run(go())
+
+
 # ---- tray icon ------------------------------------------------------------
 def test_tray_text():
-    assert tray.describe({"l": "Thinking", "p": "my-app"}, "usb") == "Thinking, my-app\nBoard on USB"
-    assert tray.describe({"l": "Your turn", "p": ""}, None) == "Your turn\nNo board connected"
-    assert len(tray.describe({"l": "x" * 200, "p": "y" * 200}, "ble")) < 128
+    assert tray.describe({"l": "Thinking", "p": "my-app"}, ["usb"]) == "Thinking, my-app\nBoard on USB"
+    assert tray.describe({"l": "Your turn", "p": ""}, []) == "Your turn\nNo board connected"
+    assert tray.describe({"l": "Your turn", "p": ""}, ["usb", "wifi"]) == "Your turn\n2 boards connected"
+    assert len(tray.describe({"l": "x" * 200, "p": "y" * 200}, ["ble"])) < 128
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")

@@ -11,12 +11,11 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, badges, config, demo, flash, floating, links, outside, prompts, secure, stats, tray, updates
+from . import __version__, badges, boards, config, demo, flash, floating, links, outside, prompts, secure, stats, tray, updates
 from .sessions import WORKING, Tracker
 
 log = logging.getLogger("clawd")
 HEARTBEAT = 5
-USB_RECHECK = 20
 ASK_SECS = 280  # just under the hook's own 300 second limit
 WEATHER_SECS = 20 * 60
 UPDATE_SECS = 24 * 3600
@@ -63,25 +62,22 @@ class Daemon:
         self.stats = stats.Stats()
         self.tracker = Tracker(settings=claude_settings, full_override=cfg["full_at"], stats=self.stats)
         self.asks: dict[str, dict] = {}  # waiting permission prompts, oldest first
-        self.shown = ""  # the one on the board now
-        self.sent: dict[str, dict] = {}  # extras the board already has
         self.limits: list = []
         self.sky = (0, "")
         self.jobs: set = set()
         self.token = secrets.token_urlsafe(24)  # proves a request comes from our own page
         self.demo_job: asyncio.Task | None = None
         self.alerted: set = set()
-        self.link: links.Link | None = None
+        self.boards = boards.Boards(cfg)
         self.error = ""
-        self.wake = asyncio.Event()
+        self.wake = asyncio.Event()  # something to show
+        self.seek = asyncio.Event()  # look for boards now
         self.stop = asyncio.Event()
-        self.relink = False
         self.override: dict | None = None  # demo frames
-        self.lock = asyncio.Lock()
         self.flash = {"on": False, "pct": 0, "error": ""}
         self.flash_job: asyncio.Task | None = None
         self.parked = asyncio.Event()  # the serial port is free for flashing
-        self.usb_error = ""  # why the cable did not work, known before WiFi and Bluetooth are tried
+        self.flash_port = ""
         self.ports: list = []
         self.driver = (-1e9, "")
         self.read_at = -1e9
@@ -165,7 +161,8 @@ class Daemon:
                          "unlocks": stats.UNLOCKS, "badges": [[n, how, k in self.stats.d["badges"]] for k, (n, how) in badges.BADGES.items()], "ha": {"url": c["ha_url"], "on": bool(c["ha_token"]), "buttons": c["ha_buttons"],
                                                           "alert": c["ha_alert"]},
                          "set": {**{k: c[k] for k in ("approve", "sound", "volume", "quiet", "dim", "bright", "outfit", "clock24")},
-                                 **{k: v for k, v in (self.link.hello if self.link else {}).items() if k == "bright"}},  # each board has its own
+                                 },
+                         "boards": [{**b, "kinds": config.boards_for(b["board"])} for b in self.board_list()],
                          "unit": c["place"].get("unit", ""), "setup": c["setup"], "tray": self.icon,
                          "update": {**self.update, "have": __version__, "new": self.release.get("version", ""), "can": updates.installed(), "auto": c["updates"],
                                     "later": c["update_later"] == self.release.get("version"), "notes": updates.SITE}}
@@ -193,7 +190,7 @@ class Daemon:
         if path in ("/board", "/link"):
             return await self.route("POST", path, body)
         if path == "/hello":
-            return await self.route("GET", path, {})
+            return await self.route("POST", path, body)
         if path == "/pet":
             tap = str(body.get("tap") or "")
             if tap.split(" ")[0] not in PET_TAPS:
@@ -212,7 +209,8 @@ class Daemon:
                 return 400, {"error": "unknown"}
             return 200, await asyncio.to_thread(floating.do, what, page)
         if path == "/view":
-            self.on_event("view " + (str(body.get("id") or "") or "auto"))
+            self.view(str(body.get("id") or ""), self.board(body["board"]) if body.get("board") else None)
+            self.wake.set()
             return 200, {"ok": True}
         if path == "/demo":
             if self.demo_job and not self.demo_job.done():
@@ -241,25 +239,43 @@ class Daemon:
 
     async def pet(self) -> list:
         """What a board would be sent, for the Clawd in the browser. No permission prompts, and no lights to switch."""
-        if not self.link and time.monotonic() - self.read_at > 2:  # with a board, drive() does this
+        if not self.boards.on and time.monotonic() - self.read_at > 2:  # with a board, drive() does this
             self.read_at = time.monotonic()
             await asyncio.to_thread(self.tracker.refresh_usage)
         return [{**self.info(), "hb": []}, {"t": "list", "v": self.tracker.listing()}, {**self.snap(), "w": local_seconds()}]
 
-    def snap(self) -> dict:
-        return local_times({**(self.override or self.tracker.snapshot()), "h": self.cfg["clock24"]})
+    def snap(self, state=None) -> dict:
+        return local_times({**(self.override or state or self.tracker.snapshot()), "h": self.cfg["clock24"]})
+
+    def board(self, ident="", usb=False) -> boards.Board:
+        """The connected board with this id. Without one the first, or the first on a cable."""
+        on = self.boards.on
+        if not on:
+            raise links.LinkError(self.error or "board not connected")
+        if ident:
+            b = next((b for b in on if b.id.lower() == str(ident).lower().removeprefix("clawd-")), None)
+            if not b:
+                raise links.LinkError(f"no board {ident} is connected")
+            return b
+        return next((b for b in on if usb and b.link.name == "usb"), on[0])
+
+    def board_list(self) -> list:
+        return [{"id": b.id, "link": b.link.name, "port": getattr(b.link, "port", ""), "board": b.hello, "shows": b.session[:8],
+                 "project": s.project if (s := self.tracker.sessions.get(b.session)) else ""} for b in self.boards.on]
 
     async def setup_state(self) -> dict:
         ports = await asyncio.to_thread(flash.ports)
-        if ports != self.ports and not self.link:  # something was plugged in or out: look again now
-            self.ports, self.usb_error = ports, ""
-            self.wake.set()
+        if ports != self.ports:  # something was plugged in or out: look again now
+            self.ports = ports
+            self.boards.tries.clear()
+            self.seek.set()
         now = time.monotonic()
-        if not ports and not self.link and now - self.driver[0] > 15:
+        if not ports and not self.boards.on and now - self.driver[0] > 15:
             self.driver = (now, self.driver[1])
             self.driver = (now, await asyncio.to_thread(flash.missing_driver))
-        return {"ports": ports, "port": getattr(self.link, "port", ""), "driver": "" if ports else self.driver[1], "usb_error": self.usb_error,
-                "fw": await asyncio.to_thread(flash.version), "flash": self.flash, "boards": config.boards_for(self.link.hello if self.link else {}),
+        return {"ports": [{**p, "id": b.id if (b := self.boards.on_port(p["port"])) else "", "error": self.boards.trouble.get(p["port"], "")} for p in ports],
+                "driver": "" if ports else self.driver[1],
+                "fw": await asyncio.to_thread(flash.version), "flash": self.flash, "flash_port": self.flash_port,
                 "claude": bool(shutil.which("claude")) or (Path.home() / ".claude").exists()}
 
     def start_flash(self, body):
@@ -273,8 +289,9 @@ class Daemon:
         if self.update["on"]:
             return 409, {"error": "TokenChonk is being updated; wait a moment"}
         self.flash = {"on": True, "pct": 0, "error": ""}
+        self.flash_port = port
         self.parked.clear()
-        self.wake.set()
+        self.seek.set()
         self.flash_job = asyncio.create_task(self.flash_board(port))
         return 200, {"ok": True}
 
@@ -290,9 +307,10 @@ class Daemon:
         except asyncio.TimeoutError:
             error = "the board is busy; try again"
         finally:
-            self.usb_error = ""
+            self.boards.trouble.pop(port, None)
+            self.boards.tries.pop(port, None)
             self.flash = {"on": False, "pct": 0 if error else 100, "error": error}
-            self.wake.set()
+            self.seek.set()
 
     # ---- new versions -----------------------------------------------------
     async def find_update(self):
@@ -393,7 +411,7 @@ class Daemon:
         self.tracker.handle(e)
         self.wake.set()
         tool, sid = str(e.get("tool_name") or ""), str(e.get("session_id") or "")
-        if not self.cfg["approve"] or not (self.link and self.link.rich) or not tool or tool in prompts.NOT_YES_NO:
+        if not self.cfg["approve"] or not any(b.link.rich for b in self.boards.on) or not tool or tool in prompts.NOT_YES_NO:
             return {}
         ident, answer = secure.new_id(), asyncio.get_running_loop().create_future()
         s = self.tracker.sessions.get(sid)
@@ -423,19 +441,27 @@ class Daemon:
             if same or (ev in ("Stop", "Interrupt", "SessionEnd", "UserPromptSubmit") and not e.get("agent_id")):
                 a["answer"].cancel()
 
-    def on_event(self, body: str):
-        """A tap on the board, already checked by the link."""
+    def view(self, short: str, b=None):
+        """Pick a session on one board. While there is only one, Clawd in the browser and the board go together."""
+        on = self.boards.on
+        if len(on) < 2:
+            self.tracker.select(short, self.tracker, *on)
+        else:
+            self.tracker.select(short, *([b] if b else []))
+
+    def on_event(self, body: str, b: boards.Board | None = None):
+        """A tap on a board, already checked by its link, or in the browser."""
         what, *args = body.split(" ")
-        if what == "boot":
-            self.relink = True
-        elif what == "answer" and len(args) == 2 and args[1] in ("allow", "deny"):
+        if what == "boot" and b:
+            b.relink = True
+        elif what == "answer" and b and len(args) == 2 and args[1] in ("allow", "deny"):
             a = self.asks.get(args[0])
-            # Only the prompt on screen, and never one that was cut short.
-            if a and args[0] == self.shown and not a["answer"].done() and (args[1] == "deny" or a["text"].split("\n")[2] == "0"):
+            # Only the prompt on that screen, and never one that was cut short.
+            if a and args[0] == b.shown and not a["answer"].done() and (args[1] == "deny" or a["text"].split("\n")[2] == "0"):
                 a["answer"].set_result(args[1] == "allow")
-            self.shown = "?"  # make the board clear it even if it was no longer waiting
+            b.shown = "?"  # make the board clear it even if it was no longer waiting
         elif what == "view" and args:
-            self.tracker.select("" if args[0] == "auto" else args[0])
+            self.view("" if args[0] == "auto" else args[0], b)
         elif what == "score" and args and args[0].isdigit() and len(args[0]) < 4:
             self.stats.game(int(args[0]))
         elif what in ("sound", "dim"):
@@ -496,20 +522,23 @@ class Daemon:
                 "dm": self.cfg["dim"], "hb": [str(b["name"])[:14] for b in self.cfg["ha_buttons"][:4]],
                 "bg": [len(got), len(badges.BADGES)], "bn": badges.BADGES.get(got[-1], ("",))[0] if got else "", "ds": d["days"], "gs": d["best"]}
 
-    async def send_extras(self):
+    async def send_extras(self, b: boards.Board, link):
         for msg in (self.info(), {"t": "list", "v": self.tracker.listing()}):
-            if self.sent.get(msg["t"]) != msg:
-                await self.link.state(msg)
-                self.sent[msg["t"]] = msg
-        want = next((i for i, a in self.asks.items() if not a["answer"].done()), "")
-        if want == self.shown:
+            if b.sent.get(msg["t"]) != msg:
+                await link.state(msg)
+                b.sent[msg["t"]] = msg
+        # The prompts of the session on this board, and those of sessions on none. One that is up stays up.
+        others = {o.session for o in self.boards.on} - {b.session}
+        asks = [i for i, a in self.asks.items() if not a["answer"].done() and a["session"] not in others]
+        want = b.shown if b.shown in asks else next(iter(asks), "")
+        if want == b.shown:
             return
         if want:
             for part in secure.seal(self.cfg["key"], want, self.asks[want]["text"]):
-                await self.link.state(part)
+                await link.state(part)
         else:
-            await self.link.state({"t": "unask"})
-        self.shown = want
+            await link.state({"t": "unask"})
+        b.shown = want
 
     def tick(self, secs: float):
         moods = self.tracker.moods()
@@ -549,172 +578,140 @@ class Daemon:
             self.wake.set()
             return 200, {"ok": True}
         if method == "GET" and path == "/status":
-            return 200, {"version": __version__, "pid": os.getpid(), "link": self.link.name if self.link else None, "mode": self.cfg["link"],
-                         "error": self.error, "board": self.link.hello if self.link else {}, "state": self.tracker.snapshot(),
+            on = self.board_list()  # link and board are the first one's
+            return 200, {"version": __version__, "pid": os.getpid(), "link": on[0]["link"] if on else None, "mode": self.cfg["link"],
+                         "error": self.error, "board": on[0]["board"] if on else {}, "boards": on, "state": self.tracker.snapshot(),
                          "extras": self.info(), "sessions": self.tracker.listing(), "approve": self.cfg["approve"],
                          "place": self.cfg["place"].get("name", ""), "outfit": self.cfg["outfit"]}
         if method == "POST" and path == "/board":
             if body.get("t") not in BOARD_COMMANDS:
                 return 400, {"error": "unknown board command"}
-            if not self.link:
-                raise links.LinkError(self.error or "board not connected")
-            if body.get("t") == "wifi" and self.link.name != "usb":
+            b = self.board(body.pop("id", ""), usb=body["t"] in ("wifi", "board"))
+            link = b.link
+            if body.get("t") == "wifi" and link.name != "usb":
                 raise links.LinkError("WiFi details are only sent over USB; plug the board in")
             if body.get("t") == "board":
-                return await self.choose_board(body)
-            async with self.lock:
-                await self.link.send(**body)
+                return await self.choose_board(b, body)
+            async with b.lock:
+                await link.send(**body)
                 if body.get("t") == "bright":
                     self.change({"bright": max(5, min(255, int(body.get("v") or 200)))})
-                    if "bright" in self.link.hello:
-                        self.link.hello["bright"] = self.cfg["bright"]
+                    if "bright" in link.hello:
+                        link.hello["bright"] = self.cfg["bright"]
                 if body.get("t") == "wifi":
-                    await self.link.expect("ok", timeout=5)
-            return 200, {"ok": True}
-        if method == "GET" and path == "/hello":
-            if not self.link:
-                raise links.LinkError(self.error or "board not connected")
-            async with self.lock:
-                await self.link.send(t="hi")
-                self.link.hello = await self.link.expect("hello")
-                self.note_address()
-            return 200, self.link.hello
+                    await link.expect("ok", timeout=5)
+            return 200, {"ok": True, "id": b.id}
+        if path == "/hello":
+            b = self.board(body.get("id", ""))
+            link = b.link
+            async with b.lock:
+                await link.send(t="hi")
+                link.hello = await link.expect("hello")
+                self.boards.note_address(b)
+            return 200, link.hello
         if method == "POST" and path == "/demo":
             self.override = body or None
             self.wake.set()
             return 200, {"ok": True}
         if method == "POST" and path == "/link":
-            if body.get("link") not in ("auto", *links.OPENERS):
+            if body.get("link") not in ("auto", *links.KINDS):
                 return 400, {"error": "unknown link"}
             self.cfg["link"] = body["link"]
             config.save(self.cfg)
-            self.relink = True
+            for b in self.boards.on:
+                b.relink = True
             self.wake.set()
+            self.seek.set()
             return 200, {"ok": True}
         if method == "POST" and path == "/stop":
             self.stop.set()
             return 200, {"ok": True}
         return 404, {"error": "not found"}
 
-    async def choose_board(self, body):
+    async def choose_board(self, b, body):
         """Overrides what the board found out about itself. It restarts, so the link is opened again."""
         name, fix = body.get("v") or "", body.get("c") or 0
         if name and name not in config.ALL_BOARDS or type(fix) is not int or not 0 <= fix <= 7:
             return 400, {"error": "unknown board"}
-        if self.link.name != "usb":
+        link = b.link
+        if link.name != "usb":
             raise links.LinkError("the board type can only be changed over USB; plug the board in")
-        async with self.lock:
-            await self.link.send(t="board", v=name, c=fix)
-            if (await self.link.expect("ok", "denied", timeout=5))["t"] != "ok":
+        async with b.lock:
+            await link.send(t="board", v=name, c=fix)
+            if (await link.expect("ok", "denied", timeout=5))["t"] != "ok":
                 raise links.LinkError("the firmware on the board does not know that type; update it")
-        self.relink = True
+        b.relink = True
         self.wake.set()
-        return 200, {"ok": True}
+        return 200, {"ok": True, "id": b.id}
 
-    def note_address(self):
-        """Remember where the board lives on WiFi whenever it tells us."""
-        ip = str(self.link.hello.get("wifi", ""))
-        if ip[:1].isdigit() and ip != self.cfg["last_host"]:
-            self.cfg["last_host"] = ip
-            config.save(self.cfg)
-
-    # ---- board ------------------------------------------------------------
-    async def connect(self):
-        order = ["usb", "wifi", "ble"] if self.cfg["link"] == "auto" else [self.cfg["link"]]
-        errors = []
-        for kind in order:
-            before = dict(self.cfg)
-            try:
-                link = await links.OPENERS[kind](self.cfg)
-            except links.LinkError as e:
-                errors.append(f"{kind}: {e}")
-                if kind == "usb":
-                    self.usb_error = str(e)
+    # ---- boards -----------------------------------------------------------
+    async def find_boards(self):
+        """Keeps looking for boards. It is the only one that opens serial ports, so it also frees one for flashing."""
+        loop, backoff = asyncio.get_running_loop(), 2
+        while not self.stop.is_set() or self.flash["on"]:
+            self.seek.clear()
+            if self.flash["on"]:
+                if b := self.boards.on_port(self.flash_port):
+                    await self.boards.drop(b)
+                self.parked.set()
+                backoff = 2
+                await self.pause(1, self.seek)
                 continue
-            if self.cfg != before:
-                config.save(self.cfg)
-            log.info("connected over %s: %s", kind, link.hello)
-            self.error = self.usb_error = ""
-            return link
-        msg = "; ".join(errors)
-        if msg != self.error:
-            log.warning("not connected: %s", msg)
-        self.error = msg
-        return None
-
-    async def try_usb_upgrade(self):
-        """In auto mode, move back to the cable when it is plugged in."""
-        if self.cfg["link"] != "auto" or self.link.name == "usb":
-            return
-        if not await asyncio.to_thread(links.usb_candidates, self.cfg):
-            return
-        try:
-            usb = await links.open_usb(self.cfg)
-        except links.LinkError:
-            return
-        old, self.link = self.link, usb
-        await old.close()
-        log.info("switched to usb")
+            before = [(b.id, b.link) for b in self.boards.on]
+            error = await self.boards.look(loop.time())
+            if error and error != self.error:
+                log.warning("not connected: %s", error)
+            self.error = error
+            if [(b.id, b.link) for b in self.boards.on] != before:
+                self.wake.set()
+            on = bool(self.boards.on)
+            await self.pause(boards.LOOK_SECS if on else backoff, self.seek)
+            backoff = 2 if on else min(backoff * 2, 30)
 
     async def drive(self):
         loop = asyncio.get_running_loop()
-        backoff, last, last_sent, usb_check, ticked = 2, None, 0.0, loop.time(), loop.time()
-        while not self.stop.is_set() or self.flash["on"]:
+        ticked = loop.time()
+        while not self.stop.is_set():
             now = loop.time()
             self.tick(min(now - ticked, 5))
             if now // 30 != ticked // 30:
                 self.save_stats()
             ticked = now
-            if self.relink and self.link:
-                await self.link.close()
-                self.link = None
-            self.relink = False
-            if self.flash["on"]:
-                if self.link:
-                    await self.link.close()
-                    self.link = None
-                self.parked.set()
-                backoff = 2
-                await self.pause(1)
-                continue
-            if not self.link:
-                self.link = await self.connect()
-                last = None
-                if not self.link:
-                    await self.pause(backoff)
-                    backoff = min(backoff * 2, 30)
-                    continue
-                backoff = 2
-                self.note_address()
-            await asyncio.to_thread(self.tracker.refresh_usage)
-            snap = self.snap()
-            try:
-                if self.link.rich and self.link.taps is None:
-                    async with self.lock:
-                        self.link.on_event = self.on_event
-                        await self.link.arm(self.cfg["key"])
-                    self.sent, self.shown = {}, "?"
-                if snap != last or loop.time() - last_sent > HEARTBEAT:
-                    async with self.lock:
-                        await self.link.state({**snap, "w": local_seconds()})
-                    last, last_sent = snap, loop.time()
-                if self.link.rich:
-                    async with self.lock:
-                        await self.send_extras()
-                if loop.time() - usb_check > USB_RECHECK:
-                    usb_check = loop.time()
-                    before = self.link
-                    await self.try_usb_upgrade()
-                    if self.link is not before:
-                        last = None
-            except links.LinkError as e:
-                log.warning("lost %s: %s", self.link.name, e)
-                await self.link.close()
-                self.link = None
-                continue
-            await self.pause(1)
-        if self.link:
-            await self.link.close()
+            for b in self.boards.on:
+                if b.relink:
+                    await self.boards.drop(b)
+                    self.seek.set()
+            if on := self.boards.on:
+                await asyncio.to_thread(self.tracker.refresh_usage)
+                for b, s in zip(on, self.tracker.share(on)):  # one slow board must not hold up the others
+                    if b.job and not b.job.done():
+                        b.again = True
+                    elif b.link:
+                        b.job = asyncio.create_task(self.push(b, b.link, self.snap(self.tracker.state(s))))
+            await self.pause(1, self.wake)
+
+    async def push(self, b: boards.Board, link: links.Link, snap: dict):
+        """Tell a board what it does not know yet."""
+        now = asyncio.get_running_loop().time
+        try:
+            async with b.lock:
+                if link.rich and link.taps is None:
+                    link.on_event = lambda body: self.on_event(body, b)
+                    await link.arm(self.cfg["key"])
+                if snap != b.last or now() - b.last_sent > HEARTBEAT:
+                    await link.state({**snap, "w": local_seconds()})
+                    b.last, b.last_sent = snap, now()
+                if link.rich:
+                    await self.send_extras(b, link)
+        except links.LinkError as e:
+            if b.link is link:
+                log.warning("lost %s on %s: %s", b.id, link.name, e)
+                await self.boards.drop(b, link)
+                self.seek.set()
+        finally:
+            if b.again:
+                b.again = False
+                self.wake.set()
 
     def save_stats(self):
         try:
@@ -732,7 +729,7 @@ class Daemon:
         icon = self.tray = tray.Tray({tray.OPEN: cli.open_panel, tray.PET: cli.open_pet, tray.UPDATE: update, tray.QUIT: lambda: loop.call_soon_threadsafe(self.stop.set)})
         try:
             while True:
-                icon.say(tray.describe(self.tracker.snapshot(), self.link.name if self.link else None))
+                icon.say(tray.describe(self.tracker.snapshot(), [b.link.name for b in self.boards.on]))
                 try:
                     await asyncio.to_thread(floating.keep)
                 except Exception:  # the icon matters more
@@ -743,13 +740,13 @@ class Daemon:
             floating.keep(stop=True)
             icon.close()
 
-    async def pause(self, secs):
+    async def pause(self, secs, early: asyncio.Event):
         """Sleep, but wake early for a hook event, a command or shutdown."""
         try:
-            await asyncio.wait_for(self.wake.wait(), secs)
+            await asyncio.wait_for(early.wait(), secs)
         except asyncio.TimeoutError:
             pass
-        self.wake.clear()
+        early.clear()
 
     async def run(self):
         try:
@@ -758,16 +755,18 @@ class Daemon:
             log.info("already running on port %s", self.port)
             return
         log.info("listening on 127.0.0.1:%s, link=%s", self.port, self.cfg["link"])
+        finder = asyncio.create_task(self.find_boards())
         task = asyncio.create_task(self.drive())
         stopper = asyncio.create_task(self.stop.wait())
         weather = asyncio.create_task(self.watch_weather())
         icon = asyncio.create_task(self.watch_tray()) if self.icon else None
         news = asyncio.create_task(self.watch_updates()) if self.look else None
-        await asyncio.wait({task, stopper}, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait({task, finder, stopper}, return_when=asyncio.FIRST_COMPLETED)
         if self.flash_job and not self.flash_job.done():  # never leave a board half written
             await asyncio.wait({self.flash_job}, timeout=300)
         self.stop.set()
         self.wake.set()
+        self.seek.set()
         server.close()
         weather.cancel()
         for t in (icon, news, self.update_job):
@@ -777,10 +776,13 @@ class Daemon:
             self.demo_job.cancel()
         for a in self.asks.values():
             a["answer"].cancel()
-        await asyncio.wait({task}, timeout=20)
+        await asyncio.wait({task, finder}, timeout=20)
+        for b in self.boards.on:
+            await self.boards.drop(b)
         self.save_stats()
-        if task.done() and task.exception():
-            raise task.exception()
+        for t in (task, finder):
+            if t.done() and t.exception():
+                raise t.exception()
 
 
 def run(foreground=False):

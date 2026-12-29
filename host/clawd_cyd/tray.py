@@ -30,10 +30,11 @@ def png(k: int) -> bytes:
             + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
 
 
-def describe(state: dict, link: str | None) -> str:
+def describe(state: dict, on: list) -> str:
     """The text shown when the mouse is over the icon. Windows keeps 127 characters."""
     doing = ", ".join(x for x in (state.get("l"), state.get("p")) if x)
-    board = f"Board on {({'usb': 'USB', 'wifi': 'WiFi', 'ble': 'Bluetooth'}).get(link, link)}" if link else "No board connected"
+    names = {"usb": "USB", "wifi": "WiFi", "ble": "Bluetooth"}
+    board = f"{len(on)} boards connected" if len(on) > 1 else f"Board on {names[on[0]]}" if on else "No board connected"
     return f"{doing[:80]}\n{board}".strip()
 
 

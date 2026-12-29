@@ -9,7 +9,7 @@ is what the code does not tell you.
 
 ## State (28 Dec 2026)
 
-- Source: firmware 1.5.0 and host 1.8.0. Released: host 1.8.0 with firmware 1.5.0, and earlier ones. Other ESP32-S3 boards (4.3" and up) are a later step.
+- Source: firmware 1.5.0 and host 1.9.0. Released: host 1.9.0 with firmware 1.5.0, and earlier ones. Other ESP32-S3 boards (4.3" and up) are a later step.
 - Confirmed on a real Waveshare ESP32-S3-LCD-Driver-Board with the 2.8" round screen without touch (ROUND28):
   detection, picture, colours, USB, being flashed by `flash.py`. Not tried on it: WiFi, Bluetooth.
 - Confirmed on a real 3248S035C with firmware 1.4.0 and host 1.5.0: being flashed by `flash.py`, detection, USB,
@@ -21,6 +21,8 @@ is what the code does not tell you.
 - On 26 Dec the 3248S035C did not enter flashing mode from the reset lines (it kept booting normally); holding BOOT worked.
 - Built, never tried on hardware: the round 2.1" (ROUND21), any round screen with touch, 3248S035R, 2432S024C, 2432S028R v3, JC2432W328C, 2432S032 C/R.
   Do not call any of them working until someone ran it on one. README has the same table.
+- Two boards at once: seen on real ones with host 1.9.0, a ROUND28 on USB (firmware 1.4.0) with the 3248S035C on WiFi (1.5.0), and reported working by the owner.
+  Not tried: two on Bluetooth, or more than two.
 - Not yet tried for real: a genuine Claude permission prompt answered from the screen, the speaker,
   a live Home Assistant, Linux with the board attached.
 - Plan limit bars need Claude Code in a terminal: the desktop app was not seen running the status line.
@@ -35,6 +37,9 @@ is what the code does not tell you.
   `stats.py`, `outside.py` (weather, Home Assistant), `cli.py`, `panel.html` (control panel, no build step).
 - The panel talks to `/ui/*`, which needs the per-run token in the page and our own Origin. Every other
   path refuses any Origin. Never return `ha_token` or `key`, and never let the panel answer permission prompts.
+- `boards.py` finds and keeps every connected board (USB, WiFi, Bluetooth at once); `find_boards()` in `daemon.py` is the only place that opens serial ports.
+  `Tracker.share()` gives each board its own session. Known boards are in `boards` in the settings, by id; all of them have this computer's one key.
+  A prompt can only be answered from the board it is shown on. A serial device that does not answer (a 3D printer) is left alone after three tries.
 - `flash.py` asks the board for its chip, then writes the bundled firmware for it (`firmware/`, or `firmware/s3/`) with esptool, only in installer builds: `clawd_cyd/firmware/` does not
   exist in the source, so a source install says it has none. The setup page is in `panel.html` too.
 - `tray.py` is the Windows tray icon: ctypes only, on its own thread inside the daemon. Closing the panel never stopped the daemon; the icon shows that it runs.
